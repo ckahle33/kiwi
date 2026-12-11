@@ -1,0 +1,121 @@
+// Package tui is the Bubble Tea interface: a home screen and a per-agent session view.
+package tui
+
+import (
+	"context"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"kiwi/internal/config"
+	"kiwi/internal/detect"
+	"kiwi/internal/pim"
+)
+
+// Screen is which view is showing.
+type Screen int
+
+const (
+	ScreenHome Screen = iota
+	ScreenAgent
+	ScreenCreate // the form itself arrives in a later task
+)
+
+// SessionManager is what the UI needs to know about running sessions.
+type SessionManager interface {
+	Count(agent string) int
+	Status(agent string) detect.State
+}
+
+// Deps are the model's collaborators.
+type Deps struct {
+	Config     *config.Config
+	ConfigPath string
+	PIM        *pim.Cache
+	Sessions   SessionManager
+}
+
+// Model is the root Bubble Tea model.
+type Model struct {
+	deps          Deps
+	screen        Screen
+	current       string // agent shown in ScreenAgent
+	cursor        int    // highlighted agent on the home screen
+	width, height int
+}
+
+// New returns the root model.
+func New(d Deps) tea.Model { return Model{deps: d, width: 100, height: 30} }
+
+type pimMsg struct{}
+type tickMsg time.Time
+
+func refreshPIM(c *pim.Cache) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		c.Refresh(ctx)
+		return pimMsg{}
+	}
+}
+
+func tick() tea.Cmd {
+	return tea.Tick(time.Minute, func(t time.Time) tea.Msg { return tickMsg(t) })
+}
+
+// Init starts the first Calendar/Notes fetch and the refresh timer.
+func (m Model) Init() tea.Cmd {
+	if m.deps.PIM == nil {
+		return nil
+	}
+	return tea.Batch(refreshPIM(m.deps.PIM), tick())
+}
+
+// Update handles input and messages.
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+	case tickMsg:
+		if m.deps.PIM != nil {
+			return m, tea.Batch(refreshPIM(m.deps.PIM), tick())
+		}
+	case tea.MouseMsg:
+		if m.screen == ScreenHome && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			return m.homeClick(msg.Y), nil
+		}
+	case tea.KeyMsg:
+		return m.handleKey(msg)
+	}
+	return m, nil
+}
+
+func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch m.screen {
+	case ScreenHome:
+		n := len(m.deps.Config.Agents)
+		switch k.String() {
+		case "ctrl+c", "q":
+			return m, tea.Quit
+		case "up", "k":
+			if m.cursor > 0 {
+				m.cursor--
+			}
+		case "down", "j":
+			if m.cursor < n-1 {
+				m.cursor++
+			}
+		case "enter":
+			if n > 0 {
+				m.screen, m.current = ScreenAgent, m.deps.Config.Agents[m.cursor].Name
+			}
+		case "n":
+			m.screen = ScreenCreate
+		}
+	default:
+		if k.String() == "esc" {
+			m.screen = ScreenHome
+		}
+	}
+	return m, nil
+}

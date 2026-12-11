@@ -1,0 +1,102 @@
+package tui
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"kiwi/internal/config"
+	"kiwi/internal/detect"
+	"kiwi/internal/pim"
+)
+
+type fakeSessions struct {
+	counts map[string]int
+	states map[string]detect.State
+}
+
+func (f fakeSessions) Count(agent string) int           { return f.counts[agent] }
+func (f fakeSessions) Status(agent string) detect.State { return f.states[agent] }
+
+type deniedProvider struct{}
+
+func (deniedProvider) Today(context.Context) ([]pim.Event, error) {
+	return nil, pim.ErrPermissionDenied
+}
+func (deniedProvider) Notes(context.Context) ([]pim.Note, error) { return nil, pim.ErrPermissionDenied }
+
+type okProvider struct{}
+
+func (okProvider) Today(context.Context) ([]pim.Event, error) {
+	return []pim.Event{{Title: "Creator call", Start: time.Date(2026, 12, 11, 14, 30, 0, 0, time.Local)}}, nil
+}
+func (okProvider) Notes(context.Context) ([]pim.Note, error) {
+	return []pim.Note{{ID: "1", Title: "workbench ideas"}}, nil
+}
+
+func newModel(t *testing.T, p pim.Provider) Model {
+	t.Helper()
+	cfg := &config.Config{Agents: []config.Agent{{Name: "docs"}, {Name: "deploy"}, {Name: "login"}}}
+	cache := pim.NewCache(p, 0)
+	cache.Refresh(context.Background())
+	sm := fakeSessions{
+		counts: map[string]int{"docs": 2, "deploy": 1},
+		states: map[string]detect.State{"docs": detect.Working, "deploy": detect.NeedsYou},
+	}
+	m := New(Deps{Config: cfg, ConfigPath: t.TempDir() + "/a.json", PIM: cache, Sessions: sm}).(Model)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	return next.(Model)
+}
+
+func click(m Model, x, y int) Model {
+	next, _ := m.Update(tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	return next.(Model)
+}
+
+func TestHomeListsAgentsWithStatusAndSessionCount(t *testing.T) {
+	v := newModel(t, okProvider{}).View()
+	for _, want := range []string{"docs", "2 sessions", "working", "deploy", "1 session", "needs you", "login", "Creator call", "workbench ideas", "+ New agent"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("home missing %q:\n%s", want, v)
+		}
+	}
+}
+
+func TestClickAgentOpensAgentView(t *testing.T) {
+	m := click(newModel(t, okProvider{}), 4, agentRowTop+1) // second agent: deploy
+	if m.screen != ScreenAgent || m.current != "deploy" {
+		t.Fatalf("screen=%v current=%q", m.screen, m.current)
+	}
+}
+
+func TestEscReturnsHome(t *testing.T) {
+	m := click(newModel(t, okProvider{}), 4, agentRowTop)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if next.(Model).screen != ScreenHome {
+		t.Fatalf("screen = %v", next.(Model).screen)
+	}
+}
+
+func TestNewAgentButtonOpensCreateForm(t *testing.T) {
+	m := click(newModel(t, okProvider{}), 4, agentRowTop+3+1) // button sits one row below the 3 agents
+	if m.screen != ScreenCreate {
+		t.Fatalf("screen = %v", m.screen)
+	}
+	m2, _ := newModel(t, okProvider{}).Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	if m2.(Model).screen != ScreenCreate {
+		t.Fatal("'n' did not open the form")
+	}
+}
+
+func TestPermissionDeniedShowsGrantAccessMessage(t *testing.T) {
+	v := newModel(t, deniedProvider{}).View()
+	if !strings.Contains(v, "System Settings") {
+		t.Errorf("no grant-access hint:\n%s", v)
+	}
+	if !strings.Contains(v, "docs") || !strings.Contains(v, "deploy") {
+		t.Errorf("agents missing when access denied:\n%s", v)
+	}
+}
