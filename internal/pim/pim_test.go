@@ -495,3 +495,88 @@ func TestDoctorAlsoChecksRemindersAndSaysWhereToAllowThem(t *testing.T) {
 		t.Errorf("doctor output:\n%s", buf.String())
 	}
 }
+
+// --- the kiwi folder in Notes
+
+func TestNotesAreReadOnlyFromTheKiwiFolder(t *testing.T) {
+	var asked string
+	p := NewOSAScript(func(ctx context.Context, script string) (string, error) { asked = script; return "", nil })
+	if _, err := p.Notes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, `is "kiwi"`) || strings.Contains(asked, "every note") {
+		t.Fatalf("the notes script should look only inside the folder named kiwi:\n%s", asked)
+	}
+}
+
+func TestNoKiwiFolderBecomesAnErrorTheUIcanExplain(t *testing.T) {
+	_, err := NewOSAScript(fakeRunner("NOFOLDER\n", nil)).Notes(context.Background())
+	if !errors.Is(err, ErrNotesFolderMissing) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpenNoteShowsItByIdInTheNotesApp(t *testing.T) {
+	var asked string
+	p := NewOSAScript(func(ctx context.Context, script string) (string, error) { asked = script; return "", nil })
+	na, ok := p.(NoteActions)
+	if !ok {
+		t.Fatal("the AppleScript provider should be able to open notes")
+	}
+	if err := na.OpenNote(context.Background(), `x-coredata://AB-12/ICNote/p5 "q"`); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "activate") || !strings.Contains(asked, `show note id "x-coredata://AB-12/ICNote/p5 \"q\""`) {
+		t.Fatalf("script:\n%s", asked)
+	}
+}
+
+func TestCreateFolderMakesTheKiwiFolder(t *testing.T) {
+	var asked string
+	p := NewOSAScript(func(ctx context.Context, script string) (string, error) { asked = script; return "", nil })
+	if err := p.(NoteActions).CreateNotesFolder(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "make new folder") || !strings.Contains(asked, `"kiwi"`) {
+		t.Fatalf("script:\n%s", asked)
+	}
+}
+
+type actionsProvider struct {
+	scripted
+	opened  []string
+	created int
+}
+
+func (a *actionsProvider) OpenNote(ctx context.Context, id string) error {
+	a.opened = append(a.opened, id)
+	return nil
+}
+func (a *actionsProvider) CreateNotesFolder(ctx context.Context) error { a.created++; return nil }
+
+func TestCacheForwardsNoteActionsAndSaysWhenUnsupported(t *testing.T) {
+	a := &actionsProvider{}
+	c := NewCache(a, 0)
+	if err := c.OpenNote(context.Background(), "id1"); err != nil || len(a.opened) != 1 || a.opened[0] != "id1" {
+		t.Fatalf("err=%v opened=%v", err, a.opened)
+	}
+	if err := c.CreateNotesFolder(context.Background()); err != nil || a.created != 1 {
+		t.Fatalf("err=%v created=%d", err, a.created)
+	}
+	plain := NewCache(scripted{}, 0)
+	if err := plain.OpenNote(context.Background(), "id1"); err == nil {
+		t.Fatal("expected an error from a provider that cannot open notes")
+	}
+}
+
+func TestDoctorExplainsAMissingKiwiFolderInsteadOfCallingItAFailure(t *testing.T) {
+	var buf strings.Builder
+	Doctor(context.Background(), scripted{
+		events: func(context.Context) ([]Event, error) { return nil, nil },
+		notes:  func(context.Context) ([]Note, error) { return nil, ErrNotesFolderMissing },
+	}, &buf, time.Second)
+	out := buf.String()
+	if strings.Contains(out, "failed") || !strings.Contains(out, `no folder named "kiwi"`) || !strings.Contains(out, "press c") {
+		t.Fatalf("doctor output:\n%s", out)
+	}
+}

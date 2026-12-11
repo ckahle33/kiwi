@@ -229,4 +229,18 @@ func (h hybrid) Today(ctx context.Context) ([]Event, error) {
 // Reminders has no scripting fallback: without the helper there is no fast, reliable way to read them.
 func (h hybrid) Reminders(ctx context.Context) ([]Reminder, error) { return h.ek.Reminders(ctx) }
 
+func (h hybrid) OpenNote(ctx context.Context, id string) error {
+	if na, ok := h.osa.(NoteActions); ok {
+		return na.OpenNote(ctx, id)
+	}
+	return errors.New("cannot open notes")
+}
+
+func (h hybrid) CreateNotesFolder(ctx context.Context) error {
+	if na, ok := h.osa.(NoteActions); ok {
+		return na.CreateNotesFolder(ctx)
+	}
+	return errors.New("cannot create the folder")
+}
+
 func (h hybrid) Notes(ctx context.Context) ([]Note, error) { return h.osa.Notes(ctx) }

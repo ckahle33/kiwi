@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"time"
 
@@ -16,16 +17,28 @@ import (
 // header row above the first agent.
 const agentRowTop = 2
 
-func (m Model) homeClick(y int) Model {
+// homeClick handles a left click at (x, y); it returns a command when the click opens a note.
+func (m Model) homeClick(x, y int) (Model, tea.Cmd) {
+	if m.deps.PIM != nil {
+		if leftW, _ := m.rightWidths(); x >= leftW-2 {
+			_, at, notes := m.rightPane()
+			if i := y - 1 - at; at >= 0 && i >= 0 && i < len(notes) { // the box's top border is row 0
+				m.focusNotes, m.noteCursor = true, i
+				return m, m.openNoteCmd(notes[i])
+			}
+			return m, nil
+		}
+	}
 	n := len(m.deps.Config.Agents)
 	switch {
 	case y >= agentRowTop && y < agentRowTop+n:
+		m.focusNotes = false
 		m.cursor = y - agentRowTop
 		m = m.enterAgent(m.deps.Config.Agents[m.cursor].Name)
 	case y == agentRowTop+n+1:
 		m.screen, m.form = ScreenCreate, newCreateForm()
 	}
-	return m
+	return m, nil
 }
 
 func plural(n int, one string) string {
@@ -58,32 +71,55 @@ func (m Model) agentLines() []string {
 	return rows
 }
 
-func (m Model) calendarLines() []string {
+// rightWidths returns the width of the agents box and the text width inside the right box.
+func (m Model) rightWidths() (leftW, inner int) {
+	leftW = m.width * 55 / 100
+	return leftW, max(m.width-leftW-6, 10)
+}
+
+// rightPane is the Today / Reminders / Notes column. Lines are wrapped to the box here, not by the box,
+// so the row of each note is known exactly and mouse clicks can be matched to it.
+func (m Model) rightPane() (lines []string, notesAt int, notes []pim.Note) {
+	_, inner := m.rightWidths()
+	wrap := lipgloss.NewStyle().Width(inner)
+	add := func(ls ...string) {
+		for _, l := range ls {
+			lines = append(lines, strings.Split(wrap.Render(l), "\n")...)
+		}
+	}
 	if m.deps.PIM == nil {
-		return []string{dimStyle.Render("Calendar and Notes are not connected.")}
+		add(dimStyle.Render("Calendar and Notes are not connected."))
+		return lines, -1, nil
 	}
 	events, notes, _ := m.deps.PIM.Snapshot()
 	evErr, noteErr := m.deps.PIM.Errors()
-	var out []string
-	out = append(out, titleStyle.Render("Today"))
+	add(titleStyle.Render("Today"))
 	for _, e := range events {
 		when := e.Start.Format("15:04")
 		if e.AllDay {
 			when = "all day"
 		}
-		out = append(out, fmt.Sprintf("%s %s", when, e.Title))
+		add(fmt.Sprintf("%s %s", when, e.Title))
 	}
 	if len(events) == 0 && evErr == nil {
-		out = append(out, dimStyle.Render("nothing scheduled"))
+		add(dimStyle.Render("nothing scheduled"))
 	}
-	out = append(out, m.sourceProblem("Calendar", evErr)...)
-	out = append(out, m.reminderLines()...)
-	out = append(out, "", titleStyle.Render("Notes"))
-	for _, n := range notes {
-		out = append(out, "▸ "+n.Title)
+	add(m.sourceProblem("Calendar", evErr)...)
+	add(m.reminderLines()...)
+	add("", titleStyle.Render("Notes"))
+	notesAt = len(lines)
+	for i, n := range notes {
+		row := "▸ " + clip(n.Title, inner-2)
+		if m.focusNotes && i == m.noteCursor {
+			row = cursorBar + reverse.Render(clip(n.Title, inner-2))
+		}
+		lines = append(lines, row)
 	}
-	out = append(out, m.sourceProblem("Notes", noteErr)...)
-	return out
+	if len(notes) == 0 && noteErr == nil {
+		add(dimStyle.Render("no notes in the kiwi folder yet"))
+	}
+	add(m.sourceProblem("Notes", noteErr)...)
+	return lines, notesAt, notes
 }
 
 const maxReminders = 6
@@ -134,6 +170,8 @@ func (m Model) sourceProblem(name string, err error) []string {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, pim.ErrNotesFolderMissing):
+		return []string{warnStyle.Render("No Notes folder named \"kiwi\"."), "Press c to create it. Notes in it", "show here; enter opens one", "in the Notes app."}
 	case errors.Is(err, pim.ErrRemindersDenied):
 		return []string{warnStyle.Render("Reminders: access needed."),
 			"Allow your terminal in", "System Settings > Privacy &", "Security > Reminders, or", "run kiwi doctor in a terminal."}
@@ -166,8 +204,9 @@ func (m Model) renderScreen() string {
 	left = append(left, "", "[+ New agent]")
 	leftW := m.width * 55 / 100
 	l := boxStyle.Width(leftW - 4).Render(strings.Join(left, "\n"))
-	r := boxStyle.Width(m.width - leftW - 4).Render(strings.Join(m.calendarLines(), "\n"))
-	hint := dimStyle.Render("click an agent or ↑/↓ + enter to open · n new · d delete · q quit")
+	rightLines, _, _ := m.rightPane()
+	r := boxStyle.Width(m.width - leftW - 4).Render(strings.Join(rightLines, "\n"))
+	hint := dimStyle.Render("enter open · tab agents/notes · n new agent · d delete · q quit")
 	out := lipgloss.JoinHorizontal(lipgloss.Top, l, r) + "\n" + hint
 	if m.notice != "" {
 		out += "\n" + warnStyle.Render(m.notice)

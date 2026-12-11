@@ -24,6 +24,18 @@ type Note struct {
 // ErrPermissionDenied means macOS has not granted this program access to Calendar or Notes.
 var ErrPermissionDenied = errors.New("macOS has not granted access to Calendar/Notes")
 
+// ErrNotesFolderMissing means there is no Notes folder named "kiwi" yet.
+var ErrNotesFolderMissing = errors.New(`no Notes folder named "kiwi"`)
+
+// NotesFolderName is the Notes folder kiwi lists and keeps its docs in.
+const NotesFolderName = "kiwi"
+
+// NoteActions is implemented by providers that can open a note in the Notes app and create the kiwi folder.
+type NoteActions interface {
+	OpenNote(ctx context.Context, id string) error
+	CreateNotesFolder(ctx context.Context) error
+}
+
 // Reminder is an incomplete reminder due today or earlier.
 type Reminder struct {
 	Title, List string
@@ -87,6 +99,24 @@ func (c *Cache) Errors() (calendar, notes error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.evErr, c.noteErr
+}
+
+// OpenNote shows the note in the Notes app.
+func (c *Cache) OpenNote(ctx context.Context, id string) error {
+	na, ok := c.p.(NoteActions)
+	if !ok {
+		return errors.New("this provider cannot open notes")
+	}
+	return na.OpenNote(ctx, id)
+}
+
+// CreateNotesFolder makes the kiwi folder in Notes.
+func (c *Cache) CreateNotesFolder(ctx context.Context) error {
+	na, ok := c.p.(NoteActions)
+	if !ok {
+		return errors.New("this provider cannot create folders")
+	}
+	return na.CreateNotesFolder(ctx)
 }
 
 // RemindersEnabled reports whether the provider can read Reminders at all.

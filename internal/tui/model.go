@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -45,6 +46,8 @@ type Model struct {
 	screen        Screen
 	current       string // agent shown in ScreenAgent
 	cursor        int    // highlighted agent on the home screen
+	focusNotes    bool   // the notes list, not the agent list, has the home cursor
+	noteCursor    int    // highlighted note
 	sel           int    // highlighted session in the agent view
 	openPane      *Pane  // session shown full screen
 	asking        bool   // the new-session prompt is open
@@ -59,6 +62,32 @@ type Model struct {
 func New(d Deps) tea.Model { return Model{deps: d, width: 100, height: 30} }
 
 type pimMsg struct{}
+
+// noteActionMsg reports the result of opening a note or creating the kiwi folder.
+type noteActionMsg struct{ err error }
+
+func (m Model) openNoteCmd(n pim.Note) tea.Cmd {
+	c := m.deps.PIM
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		return noteActionMsg{err: c.OpenNote(ctx, n.ID)}
+	}
+}
+
+func (m Model) createFolderCmd() tea.Cmd {
+	c := m.deps.PIM
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := c.CreateNotesFolder(ctx); err != nil {
+			return noteActionMsg{err: err}
+		}
+		c.Refresh(ctx)
+		return pimMsg{}
+	}
+}
+
 type pollMsg struct{}
 
 func pollCmd(mg *Manager) tea.Cmd {
@@ -114,12 +143,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
 			switch m.screen {
 			case ScreenHome:
-				return m.homeClick(msg.Y), nil
+				return m.homeClick(msg.X, msg.Y)
 			case ScreenAgent:
 				return m.agentClick(msg.X, msg.Y), nil
 			case ScreenCreate:
 				return m.formClick(msg.X, msg.Y), nil
 			}
+		}
+	case noteActionMsg:
+		if msg.err != nil {
+			m.notice = msg.err.Error()
 		}
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -164,15 +197,34 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.cursor = max(min(m.cursor, len(m.deps.Config.Agents)-1), 0)
 				}
 			}
+		case "tab":
+			if _, _, notes := m.rightPane(); len(notes) > 0 {
+				m.focusNotes = !m.focusNotes
+				m.noteCursor = 0
+			}
+		case "c":
+			if m.deps.PIM != nil {
+				if _, err := m.deps.PIM.Errors(); errors.Is(err, pim.ErrNotesFolderMissing) {
+					return m, m.createFolderCmd()
+				}
+			}
 		case "up", "k":
-			if m.cursor > 0 {
+			if m.focusNotes {
+				m.noteCursor = max(m.noteCursor-1, 0)
+			} else if m.cursor > 0 {
 				m.cursor--
 			}
 		case "down", "j":
-			if m.cursor < n-1 {
+			if m.focusNotes {
+				_, _, notes := m.rightPane()
+				m.noteCursor = min(m.noteCursor+1, max(len(notes)-1, 0))
+			} else if m.cursor < n-1 {
 				m.cursor++
 			}
 		case "enter":
+			if _, _, notes := m.rightPane(); m.focusNotes && m.noteCursor < len(notes) {
+				return m, m.openNoteCmd(notes[m.noteCursor])
+			}
 			if n > 0 {
 				return m.enterAgent(m.deps.Config.Agents[m.cursor].Name), nil
 			}

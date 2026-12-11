@@ -212,3 +212,82 @@ func TestRemindersDeniedPointsAtTheRemindersPane(t *testing.T) {
 		t.Fatalf("home:\n%s", v)
 	}
 }
+
+type notesProvider struct {
+	okProvider
+	opened  []string
+	created int
+	missing bool
+}
+
+func (n *notesProvider) Notes(context.Context) ([]pim.Note, error) {
+	if n.missing {
+		return nil, pim.ErrNotesFolderMissing
+	}
+	return []pim.Note{{ID: "id-1", Title: "workbench ideas"}, {ID: "id-2", Title: "creator list"}}, nil
+}
+func (n *notesProvider) OpenNote(ctx context.Context, id string) error {
+	n.opened = append(n.opened, id)
+	return nil
+}
+func (n *notesProvider) CreateNotesFolder(ctx context.Context) error { n.created++; return nil }
+
+func runCmd(m Model, cmd tea.Cmd) Model {
+	if cmd == nil {
+		return m
+	}
+	next, _ := m.Update(cmd())
+	return next.(Model)
+}
+
+func TestTabFocusesNotesAndEnterOpensTheNoteInTheNotesApp(t *testing.T) {
+	p := &notesProvider{}
+	m := newModel(t, p)
+	m = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m = key(m, runes("j"))
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if len(p.opened) != 1 || p.opened[0] != "id-2" {
+		t.Fatalf("opened = %v", p.opened)
+	}
+	if m.screen != ScreenHome {
+		t.Fatalf("opening a note should not leave the home screen: %v", m.screen)
+	}
+	m = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if next.(Model).screen != ScreenAgent || cmd != nil && len(p.opened) != 1 {
+		t.Fatalf("tab back to agents, then enter should open an agent: screen=%v", next.(Model).screen)
+	}
+}
+
+func TestClickingANoteOpensIt(t *testing.T) {
+	p := &notesProvider{}
+	m := newModel(t, p)
+	y := -1
+	for i, line := range strings.Split(m.View(), "\n") {
+		if strings.Contains(line, "creator list") {
+			y = i
+		}
+	}
+	if y < 0 {
+		t.Fatalf("note not on screen:\n%s", m.View())
+	}
+	next, cmd := m.Update(tea.MouseMsg{X: 70, Y: y, Action: tea.MouseActionPress, Button: tea.MouseButtonLeft})
+	runCmd(next.(Model), cmd)
+	if len(p.opened) != 1 || p.opened[0] != "id-2" {
+		t.Fatalf("opened = %v (clicked row %d)", p.opened, y)
+	}
+}
+
+func TestMissingKiwiFolderOffersToCreateIt(t *testing.T) {
+	p := &notesProvider{missing: true}
+	m := newModel(t, p)
+	if v := m.View(); !strings.Contains(v, "kiwi") || !strings.Contains(v, "Press c") {
+		t.Fatalf("home:\n%s", v)
+	}
+	next, cmd := m.Update(runes("c"))
+	runCmd(next.(Model), cmd)
+	if p.created != 1 {
+		t.Fatalf("created = %d", p.created)
+	}
+}

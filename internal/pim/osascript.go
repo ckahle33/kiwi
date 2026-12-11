@@ -47,20 +47,50 @@ end tell
 return out`
 }
 
-// Notes are read with bulk property fetches (one Apple event per property, not one per note), which is far
-// faster than looping over note objects. Lines are: id, name, year, month, day, hour, minute (modified).
+// Notes are read only from the folder named "kiwi" (not Recently Deleted, other accounts or every folder),
+// with bulk property fetches (one Apple event per property, not one per note). Lines are: id, name, year,
+// month, day, hour, minute (modified). "NOFOLDER" means no folder has that name.
 const notesScript = `-- kiwi:notes
-tell application "Notes"
-	set theIDs to id of every note
-	set theNames to name of every note
-	set theDates to modification date of every note
-end tell
 set out to ""
-repeat with i from 1 to count of theIDs
-	set d to item i of theDates
-	set out to out & (item i of theIDs) & tab & (item i of theNames) & tab & (year of d) & tab & ((month of d) as integer) & tab & (day of d) & tab & (hours of d) & tab & (minutes of d) & linefeed
-end repeat
+set found to false
+tell application "Notes"
+	repeat with a in accounts
+		repeat with f in folders of a
+			if (name of f) is "` + NotesFolderName + `" then
+				set found to true
+				set theIDs to id of notes of f
+				set theNames to name of notes of f
+				set theDates to modification date of notes of f
+				repeat with i from 1 to count of theIDs
+					set d to item i of theDates
+					set out to out & (item i of theIDs) & tab & (item i of theNames) & tab & (year of d) & tab & ((month of d) as integer) & tab & (day of d) & tab & (hours of d) & tab & (minutes of d) & linefeed
+				end repeat
+			end if
+		end repeat
+	end repeat
+end tell
+if not found then return "NOFOLDER"
 return out`
+
+const createFolderScript = `-- kiwi:create-folder
+tell application "Notes" to make new folder with properties {name:"` + NotesFolderName + `"}`
+
+func openNoteScript(id string) string {
+	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(id)
+	return "-- kiwi:open-note\ntell application \"Notes\"\n\tactivate\n\tshow note id \"" + esc + "\"\nend tell"
+}
+
+// OpenNote shows a note in the Notes app.
+func (o osa) OpenNote(ctx context.Context, id string) error {
+	_, err := o.run(ctx, openNoteScript(id))
+	return mapErr(err)
+}
+
+// CreateNotesFolder makes the kiwi folder in the default Notes account.
+func (o osa) CreateNotesFolder(ctx context.Context) error {
+	_, err := o.run(ctx, createFolderScript)
+	return mapErr(err)
+}
 
 const (
 	maxNotes       = 8
@@ -197,6 +227,9 @@ func (o osa) Notes(ctx context.Context) ([]Note, error) {
 	out, err := o.run(ctx, notesScript)
 	if err != nil {
 		return nil, mapErr(err)
+	}
+	if strings.TrimSpace(out) == "NOFOLDER" {
+		return nil, ErrNotesFolderMissing
 	}
 	var notes []Note
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {

@@ -23,6 +23,8 @@ func Doctor(ctx context.Context, p Provider, w io.Writer, stepTimeout time.Durat
 		switch {
 		case err == nil:
 			fmt.Fprintf(w, "ok, %s (%.1fs)\n", detail, took)
+		case errors.Is(err, ErrNotesFolderMissing):
+			fmt.Fprintf(w, "ok, but Notes has no folder named \"kiwi\" yet (%.1fs); press c on kiwi's home screen to create it\n", took)
 		case errors.Is(err, ErrPermissionDenied), errors.Is(err, ErrCalendarDenied), errors.Is(err, ErrRemindersDenied):
 			*denied = true
 			fmt.Fprintf(w, "not authorized (macOS refused after %.1fs)\n", took)
