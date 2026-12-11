@@ -218,6 +218,7 @@ type notesProvider struct {
 	opened  []string
 	created int
 	missing bool
+	made    []string
 }
 
 func (n *notesProvider) Notes(context.Context) ([]pim.Note, error) {
@@ -229,6 +230,10 @@ func (n *notesProvider) Notes(context.Context) ([]pim.Note, error) {
 func (n *notesProvider) OpenNote(ctx context.Context, id string) error {
 	n.opened = append(n.opened, id)
 	return nil
+}
+func (n *notesProvider) CreateNote(ctx context.Context, title string) (string, error) {
+	n.made = append(n.made, title)
+	return "new-id", nil
 }
 func (n *notesProvider) CreateNotesFolder(ctx context.Context) error { n.created++; return nil }
 

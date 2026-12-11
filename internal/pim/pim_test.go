@@ -546,11 +546,16 @@ type actionsProvider struct {
 	scripted
 	opened  []string
 	created int
+	titles  []string
 }
 
 func (a *actionsProvider) OpenNote(ctx context.Context, id string) error {
 	a.opened = append(a.opened, id)
 	return nil
+}
+func (a *actionsProvider) CreateNote(ctx context.Context, title string) (string, error) {
+	a.titles = append(a.titles, title)
+	return "new-id", nil
 }
 func (a *actionsProvider) CreateNotesFolder(ctx context.Context) error { a.created++; return nil }
 
@@ -578,5 +583,37 @@ func TestDoctorExplainsAMissingKiwiFolderInsteadOfCallingItAFailure(t *testing.T
 	out := buf.String()
 	if strings.Contains(out, "failed") || !strings.Contains(out, `no folder named "kiwi"`) || !strings.Contains(out, "press c") {
 		t.Fatalf("doctor output:\n%s", out)
+	}
+}
+
+func TestCreateNoteMakesANoteInTheKiwiFolderAndReturnsItsID(t *testing.T) {
+	var asked string
+	p := NewOSAScript(func(ctx context.Context, script string) (string, error) {
+		asked = script
+		return "x-coredata://AB/ICNote/p9\n", nil
+	})
+	id, err := p.(NoteActions).CreateNote(context.Background(), `Plan "A" & <b>`)
+	if err != nil || id != "x-coredata://AB/ICNote/p9" {
+		t.Fatalf("id=%q err=%v", id, err)
+	}
+	for _, want := range []string{"make new note", `is "kiwi"`, `name:"Plan \"A\" & <b>"`, "&amp;", "&lt;b&gt;"} {
+		if !strings.Contains(asked, want) {
+			t.Errorf("script missing %q:\n%s", want, asked)
+		}
+	}
+}
+
+func TestCreateNoteInAMissingFolderIsReportedAsSuch(t *testing.T) {
+	_, err := NewOSAScript(fakeRunner("NOFOLDER\n", nil)).(NoteActions).CreateNote(context.Background(), "x")
+	if !errors.Is(err, ErrNotesFolderMissing) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCacheForwardsCreateNote(t *testing.T) {
+	a := &actionsProvider{}
+	id, err := NewCache(a, 0).CreateNote(context.Background(), "hello")
+	if err != nil || id != "new-id" || len(a.titles) != 1 || a.titles[0] != "hello" {
+		t.Fatalf("id=%q err=%v titles=%v", id, err, a.titles)
 	}
 }

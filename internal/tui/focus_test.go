@@ -204,3 +204,81 @@ func clickIn(m Model, cx, cy int) Model {
 	}
 	return click(m, left+pad+cx, cy+1)
 }
+
+var (
+	altLeft  = tea.KeyMsg{Type: tea.KeyLeft, Alt: true}
+	altRight = tea.KeyMsg{Type: tea.KeyRight, Alt: true}
+)
+
+func TestOptionArrowsMoveFocusToTheNeighbouringArea(t *testing.T) {
+	m, _, _ := shellModel(t, 140, "cat", 1)
+	for i, step := range []struct {
+		press tea.KeyMsg
+		want  Focus
+	}{
+		{altRight, FocusRight}, {altRight, FocusRight}, // already at the right edge: stays
+		{altLeft, FocusCenter}, {altLeft, FocusLeft}, {altLeft, FocusLeft}, {altRight, FocusCenter},
+	} {
+		m = key(m, step.press)
+		if m.focus != step.want {
+			t.Fatalf("step %d: focus = %v, want %v", i, m.focus, step.want)
+		}
+	}
+}
+
+func TestOptionArrowsDoNotReachALiveSession(t *testing.T) {
+	m, _, panes := shellModel(t, 140, "cat -v", 1)
+	m = key(m, altRight)
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = key(m, altLeft)
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	time.Sleep(300 * time.Millisecond)
+	if screenHas(panes[0], "^[[1;3") || screenHas(panes[0], "^[^[") {
+		t.Fatal("option+arrow was sent to the session")
+	}
+	if m.focus != FocusCenter {
+		t.Fatalf("focus = %v", m.focus)
+	}
+}
+
+func TestNewNoteRowInTheNotesBoxStartsATitlePromptThatCreatesAndOpensTheNote(t *testing.T) {
+	m, np, _ := shellModel(t, 140, "cat", 1)
+	if !strings.Contains(m.View(), "[+ New note]") {
+		t.Fatalf("no new-note row:\n%s", m.View())
+	}
+	m = click(m, 130, rowOf(t, m.View(), "[+ New note]"))
+	if m.focus != FocusRight || !m.askNote || !strings.Contains(m.View(), "Note title") {
+		t.Fatalf("focus=%v askNote=%v:\n%s", m.focus, m.askNote, m.View())
+	}
+	m = key(m, runes("plan q3"))
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = runCmd(next.(Model), cmd)
+	if len(np.made) != 1 || np.made[0] != "plan q3" || len(np.opened) != 1 || np.opened[0] != "new-id" || m.askNote {
+		t.Fatalf("made=%v opened=%v askNote=%v", np.made, np.opened, m.askNote)
+	}
+}
+
+func TestNKeyInTheNotesBoxStartsAPromptAndEscCancelsIt(t *testing.T) {
+	m, np, _ := shellModel(t, 140, "cat", 1)
+	m = key(m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	m = key(m, runes("n"))
+	if !m.askNote {
+		t.Fatal("n should ask for a title")
+	}
+	m = key(m, runes("q")) // typed into the title, not "go back"
+	m = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.askNote || len(np.made) != 0 || m.focus != FocusRight {
+		t.Fatalf("askNote=%v made=%v focus=%v", m.askNote, np.made, m.focus)
+	}
+}
+
+func TestEmptyTitleCreatesAnUntitledNote(t *testing.T) {
+	m, np, _ := shellModel(t, 140, "cat", 1)
+	m = key(m, tea.KeyMsg{Type: tea.KeyCtrlCloseBracket})
+	m = key(m, runes("n"))
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	runCmd(next.(Model), cmd)
+	if len(np.made) != 1 || np.made[0] != "Untitled" {
+		t.Fatalf("made = %v", np.made)
+	}
+}

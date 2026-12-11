@@ -79,6 +79,17 @@ func (m Model) cycleFocus() Model {
 	return m.focusOn(next)
 }
 
+// moveFocus moves focus to the neighbouring area (-1 left, +1 right), stopping at the edges.
+func (m Model) moveFocus(d int) Model {
+	as := m.areas()
+	for i, a := range as {
+		if a == m.focus {
+			return m.focusOn(as[min(max(i+d, 0), len(as)-1)])
+		}
+	}
+	return m.focusOn(FocusCenter)
+}
+
 // focusOn gives an area the keyboard and puts its cursor somewhere sensible.
 func (m Model) focusOn(f Focus) Model {
 	m.focus = f
@@ -200,9 +211,9 @@ func (m Model) statusBar() string {
 func (m Model) focusHelp() (name, hint string) {
 	switch m.focus {
 	case FocusLeft:
-		return "AGENTS", "j/k move · enter open · n new agent · tab next area · esc back to the screen"
+		return "AGENTS", "j/k move · enter open · n new agent · tab or option+←/→ switch area · esc back to the screen"
 	case FocusRight:
-		return "CALENDAR & NOTES", "j/k pick a note · enter opens it in Notes · c create the kiwi folder · tab next area · esc back"
+		return "CALENDAR & NOTES", "j/k pick a note · enter opens it in Notes · n new note · c create the kiwi folder · tab next area · esc back"
 	}
 	switch m.screen {
 	case ScreenHome:
@@ -216,7 +227,7 @@ func (m Model) focusHelp() (name, hint string) {
 		if m.openPane != nil && m.openPane.Exited() {
 			return "SESSION", "this session ended · esc back to the list · tab next area"
 		}
-		return "SESSION", "keys go to the session (tab too) · ctrl+] next area · esc list · ctrl+e sends Esc"
+		return "SESSION", "keys go to the session (tab too) · option+←/→ or ctrl+] switch area · esc list · ctrl+e sends Esc"
 	case ScreenCreate:
 		return "NEW AGENT", "tab / shift+tab move between fields · esc cancel"
 	}
@@ -352,6 +363,9 @@ func (m Model) leftKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // rightKey handles keys while Today / Reminders / Notes has focus.
 func (m Model) rightKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.askNote {
+		return m.noteTitleKey(k)
+	}
 	_, _, notes := m.rightPane()
 	switch k.String() {
 	case "up", "k":
@@ -364,8 +378,49 @@ func (m Model) rightKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "c":
 		return m.createFolderIfMissing()
+	case "n":
+		return m.startNoteTitle(), nil
 	case "esc", "q":
 		m.focus = FocusCenter
+	}
+	return m, nil
+}
+
+// startNoteTitle opens the new-note title prompt, unless there is no kiwi folder to put a note in.
+func (m Model) startNoteTitle() Model {
+	if m.deps.PIM == nil {
+		return m
+	}
+	if _, err := m.deps.PIM.Errors(); errors.Is(err, pim.ErrNotesFolderMissing) {
+		return m
+	}
+	m.askNote, m.noteText = true, ""
+	return m
+}
+
+// noteTitleKey edits the new-note title: enter creates the note, esc cancels.
+func (m Model) noteTitleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch k.Type {
+	case tea.KeyEsc:
+		m.askNote = false
+	case tea.KeyEnter:
+		title := strings.TrimSpace(m.noteText)
+		if title == "" {
+			title = "Untitled"
+		}
+		m.askNote = false
+		return m, m.createNoteCmd(title)
+	case tea.KeyBackspace:
+		if r := []rune(m.noteText); len(r) > 0 {
+			m.noteText = string(r[:len(r)-1])
+		}
+	case tea.KeySpace:
+		m.noteText += " "
+	case tea.KeyRunes:
+		m.noteText += strings.Join(strings.Fields(string(k.Runes)), " ")
+		if len(k.Runes) > 0 && k.Runes[len(k.Runes)-1] == ' ' {
+			m.noteText += " "
+		}
 	}
 	return m, nil
 }
@@ -399,6 +454,8 @@ func (m Model) click(x, y int) (Model, tea.Cmd) {
 		if i := y - 1 - at; at >= 0 && i >= 0 && i < len(notes) {
 			m.noteCursor = i
 			return m, m.openNoteCmd(notes[i])
+		} else if at >= 0 && i == len(notes) && !m.askNote { // the [+ New note] row
+			return m.startNoteTitle(), nil
 		}
 	default:
 		m.focus = FocusCenter

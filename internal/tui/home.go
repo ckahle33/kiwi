@@ -102,6 +102,13 @@ func (m Model) rightPaneW(inner int) (lines []string, notesAt int, notes []pim.N
 		}
 		lines = append(lines, row)
 	}
+	if !errors.Is(noteErr, pim.ErrNotesFolderMissing) {
+		if m.askNote {
+			add(titleStyle.Render("Note title"), cursorBar+" "+m.noteText+accent.Render("█"), dimStyle.Render("enter create · esc cancel"))
+		} else {
+			lines = append(lines, dimStyle.Render("[+ New note]"))
+		}
+	}
 	if len(notes) == 0 && noteErr == nil {
 		add(dimStyle.Render("no notes in the kiwi folder yet"))
 	}

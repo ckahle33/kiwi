@@ -34,6 +34,7 @@ const NotesFolderName = "kiwi"
 type NoteActions interface {
 	OpenNote(ctx context.Context, id string) error
 	CreateNotesFolder(ctx context.Context) error
+	CreateNote(ctx context.Context, title string) (id string, err error)
 }
 
 // Reminder is an incomplete reminder due today or earlier.
@@ -108,6 +109,15 @@ func (c *Cache) OpenNote(ctx context.Context, id string) error {
 		return errors.New("this provider cannot open notes")
 	}
 	return na.OpenNote(ctx, id)
+}
+
+// CreateNote makes a note with the given title in the kiwi folder and returns its id.
+func (c *Cache) CreateNote(ctx context.Context, title string) (string, error) {
+	na, ok := c.p.(NoteActions)
+	if !ok {
+		return "", errors.New("this provider cannot create notes")
+	}
+	return na.CreateNote(ctx, title)
 }
 
 // CreateNotesFolder makes the kiwi folder in Notes.

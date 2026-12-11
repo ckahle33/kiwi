@@ -3,6 +3,7 @@ package pim
 import (
 	"context"
 	"errors"
+	"html"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -74,6 +75,39 @@ return out`
 
 const createFolderScript = `-- kiwi:create-folder
 tell application "Notes" to make new folder with properties {name:"` + NotesFolderName + `"}`
+
+func appleScriptString(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// createNoteScript makes a note whose first line is the title, in the folder named "kiwi".
+func createNoteScript(title string) string {
+	body := "<div><h1>" + html.EscapeString(title) + "</h1></div>"
+	return `-- kiwi:create-note
+tell application "Notes"
+	repeat with a in accounts
+		repeat with f in folders of a
+			if (name of f) is "` + NotesFolderName + `" then
+				set n to make new note at f with properties {name:` + appleScriptString(title) + `, body:` + appleScriptString(body) + `}
+				return id of n
+			end if
+		end repeat
+	end repeat
+end tell
+return "NOFOLDER"`
+}
+
+// CreateNote makes a note in the kiwi folder and returns its id.
+func (o osa) CreateNote(ctx context.Context, title string) (string, error) {
+	out, err := o.run(ctx, createNoteScript(title))
+	if err != nil {
+		return "", mapErr(err)
+	}
+	if id := strings.TrimSpace(out); id != "NOFOLDER" {
+		return id, nil
+	}
+	return "", ErrNotesFolderMissing
+}
 
 func openNoteScript(id string) string {
 	esc := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(id)

@@ -48,6 +48,8 @@ type Model struct {
 	focus         Focus  // the area of the screen that has the keyboard
 	sideCursor    int    // highlighted row of the agents sidebar while it has focus
 	noteCursor    int    // highlighted note
+	askNote       bool   // the new-note title prompt is open in the notes box
+	noteText      string // what has been typed into it
 	sel           int    // highlighted session in the agent view
 	openPane      *Pane  // session shown full screen
 	asking        bool   // the new-session prompt is open
@@ -72,6 +74,22 @@ func (m Model) openNoteCmd(n pim.Note) tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		return noteActionMsg{err: c.OpenNote(ctx, n.ID)}
+	}
+}
+
+// createNoteCmd makes a note in the kiwi folder, opens it in the Notes app and refreshes the list.
+func (m Model) createNoteCmd(title string) tea.Cmd {
+	c := m.deps.PIM
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		id, err := c.CreateNote(ctx, title)
+		if err != nil {
+			return noteActionMsg{err: err}
+		}
+		_ = c.OpenNote(ctx, id)
+		c.Refresh(ctx)
+		return pimMsg{}
 	}
 }
 
@@ -168,6 +186,10 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch k.String() {
 	case "ctrl+]":
 		return m.cycleFocus(), nil
+	case "alt+left":
+		return m.moveFocus(-1), nil
+	case "alt+right":
+		return m.moveFocus(1), nil
 	case "tab":
 		if m.tabCyclesFocus() {
 			return m.cycleFocus(), nil

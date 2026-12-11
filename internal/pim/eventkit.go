@@ -236,6 +236,13 @@ func (h hybrid) OpenNote(ctx context.Context, id string) error {
 	return errors.New("cannot open notes")
 }
 
+func (h hybrid) CreateNote(ctx context.Context, title string) (string, error) {
+	if na, ok := h.osa.(NoteActions); ok {
+		return na.CreateNote(ctx, title)
+	}
+	return "", errors.New("cannot create notes")
+}
+
 func (h hybrid) CreateNotesFolder(ctx context.Context) error {
 	if na, ok := h.osa.(NoteActions); ok {
 		return na.CreateNotesFolder(ctx)
