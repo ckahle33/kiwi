@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,16 +18,103 @@ func fakeRunner(out string, err error) func(context.Context, string) (string, er
 	return func(context.Context, string) (string, error) { return out, err }
 }
 
+// route answers by which script was asked for (each script starts with a "-- kiwi:<name>" marker).
+func route(answers map[string]func(ctx context.Context) (string, error)) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, script string) (string, error) {
+		for marker, f := range answers {
+			if strings.Contains(script, "-- kiwi:"+marker) {
+				return f(ctx)
+			}
+		}
+		return "", fmt.Errorf("unexpected script: %.40s", script)
+	}
+}
+
+func text(s string) func(context.Context) (string, error) {
+	return func(context.Context) (string, error) { return s, nil }
+}
+
+func blockUntilDone(ctx context.Context) (string, error) { <-ctx.Done(); return "", ctx.Err() }
+
 func TestParseEventsFromScriptOutput(t *testing.T) {
-	p := NewOSAScript(fakeRunner("2026\t12\t11\t10\t0\tStandup\n2026\t12\t11\t14\t30\tCreator call\n", nil))
+	p := NewOSAScript(route(map[string]func(context.Context) (string, error){
+		"calendars": text("Work\n"),
+		"events":    text("2026\t12\t11\t14\t30\tCreator call\n2026\t12\t11\t10\t0\tStandup\n"),
+	}))
 	ev, err := p.Today(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ev) != 2 || ev[1].Title != "Creator call" || ev[1].Start.Hour() != 14 || ev[1].Start.Minute() != 30 || ev[1].Start.Day() != 11 {
-		t.Fatalf("events = %+v", ev)
+	if len(ev) != 2 || ev[0].Title != "Standup" || ev[1].Title != "Creator call" || ev[1].Start.Hour() != 14 || ev[1].Start.Minute() != 30 || ev[1].Start.Day() != 11 {
+		t.Fatalf("events should be sorted by start: %+v", ev)
 	}
 }
+
+func TestEachCalendarIsQueriedByName(t *testing.T) {
+	var mu sync.Mutex
+	var asked []string
+	p := NewOSAScript(func(ctx context.Context, script string) (string, error) {
+		switch {
+		case strings.Contains(script, "-- kiwi:calendars"):
+			return "Work\nPer \"Quoted\"\n", nil
+		case strings.Contains(script, "-- kiwi:events"):
+			mu.Lock()
+			asked = append(asked, script)
+			mu.Unlock()
+		}
+		return "", nil
+	})
+	if _, err := p.Today(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(asked, "\n")
+	if len(asked) != 2 || !strings.Contains(joined, `calendar "Work"`) || !strings.Contains(joined, `calendar "Per \"Quoted\""`) {
+		t.Fatalf("asked = %v", asked)
+	}
+}
+
+func TestSlowCalendarIsSkippedAndOthersStillShow(t *testing.T) {
+	run := func(ctx context.Context, script string) (string, error) {
+		switch {
+		case strings.Contains(script, "-- kiwi:calendars"):
+			return "Work\nHolidays\n", nil
+		case strings.Contains(script, `calendar "Holidays"`):
+			return blockUntilDone(ctx)
+		}
+		return "2026\t12\t11\t10\t0\tStandup\n", nil
+	}
+	p := newOSA(run, 100*time.Millisecond)
+	start := time.Now()
+	ev, err := p.Today(context.Background())
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("one slow calendar held everything up for %v", time.Since(start))
+	}
+	var skipped *SkippedError
+	if !errors.As(err, &skipped) || len(skipped.Calendars) != 1 || skipped.Calendars[0] != "Holidays" {
+		t.Fatalf("err = %v", err)
+	}
+	if len(ev) != 1 || ev[0].Title != "Standup" {
+		t.Fatalf("events from the healthy calendar are missing: %+v", ev)
+	}
+}
+
+func TestCacheKeepsEventsWhenSomeCalendarsWereSkipped(t *testing.T) {
+	p := partial{}
+	c := NewCache(p, 0)
+	c.Refresh(context.Background())
+	ev, _, _ := c.Snapshot()
+	evErr, _ := c.Errors()
+	if len(ev) != 1 || evErr == nil {
+		t.Fatalf("events=%v err=%v", ev, evErr)
+	}
+}
+
+type partial struct{}
+
+func (partial) Today(context.Context) ([]Event, error) {
+	return []Event{{Title: "Standup"}}, &SkippedError{Calendars: []string{"Holidays"}}
+}
+func (partial) Notes(context.Context) ([]Note, error) { return nil, nil }
 
 func TestParseNotes(t *testing.T) {
 	p := NewOSAScript(fakeRunner("x-coredata://1\tworkbench ideas\t2026\t12\t1\t9\t0\nx-coredata://2\tcreator list\t2026\t12\t10\t9\t0\n", nil))
@@ -149,7 +237,7 @@ func waitUntil(t *testing.T, cond func() bool) {
 
 func TestDoctorReportsEachSourceAndHintsOnPermission(t *testing.T) {
 	var buf strings.Builder
-	Doctor(context.Background(), fakeRunner("", errors.New(deniedText)), &buf)
+	Doctor(context.Background(), fakeRunner("", errors.New(deniedText)), &buf, time.Second)
 	out := buf.String()
 	for _, want := range []string{"Calendar", "Notes", "not authorized", "Automation", "tccutil reset AppleEvents"} {
 		if !strings.Contains(out, want) {
@@ -157,9 +245,36 @@ func TestDoctorReportsEachSourceAndHintsOnPermission(t *testing.T) {
 		}
 	}
 	buf.Reset()
-	Doctor(context.Background(), fakeRunner("2026\t12\t11\t10\t0\tStandup\n", nil), &buf)
-	if !strings.Contains(buf.String(), "1 event") {
-		t.Errorf("doctor did not report success:\n%s", buf.String())
+	Doctor(context.Background(), route(map[string]func(context.Context) (string, error){
+		"notes":     text("id1\tn\t2026\t12\t1\t9\t0\n"),
+		"calendars": text("Work\n"),
+		"events":    text("2026\t12\t11\t10\t0\tStandup\n"),
+	}), &buf, time.Second)
+	for _, want := range []string{"1 note", "Work", "1 event"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("doctor did not report %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+func TestDoctorNeverHangsAndNamesTheStepThatDid(t *testing.T) {
+	var buf strings.Builder
+	start := time.Now()
+	Doctor(context.Background(), route(map[string]func(context.Context) (string, error){
+		"notes":     blockUntilDone,
+		"calendars": text("Work\nHolidays\n"),
+		"events": func(ctx context.Context) (string, error) { // every calendar hangs
+			return blockUntilDone(ctx)
+		},
+	}), &buf, 80*time.Millisecond)
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("doctor took %v", time.Since(start))
+	}
+	out := buf.String()
+	for _, want := range []string{"Notes", "timed out", "Work", "Holidays", "permission dialog"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output missing %q:\n%s", want, out)
+		}
 	}
 }
 

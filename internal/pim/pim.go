@@ -76,7 +76,8 @@ func (c *Cache) Refresh(ctx context.Context) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		c.evErr = err
-		if err == nil {
+		var skipped *SkippedError
+		if err == nil || errors.As(err, &skipped) { // partial results are still worth showing
 			c.events = ev
 		}
 	}()

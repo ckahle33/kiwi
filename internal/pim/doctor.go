@@ -8,29 +8,47 @@ import (
 	"time"
 )
 
-// Doctor reads Calendar and Notes once, printing what happened and how long each took, so a person can
-// see exactly what macOS says. Run it from the terminal app you use kiwi in: that app is the one macOS
-// asks for permission.
-func Doctor(ctx context.Context, run func(context.Context, string) (string, error), w io.Writer) {
-	p := NewOSAScript(run)
+// Doctor reads Notes and then each calendar once, printing progress as it goes and giving every step its
+// own time limit, so it can never sit silent. Run it from the terminal app you use kiwi in: that app is
+// the one macOS asks for permission.
+func Doctor(ctx context.Context, run func(context.Context, string) (string, error), w io.Writer, stepTimeout time.Duration) {
+	p := newOSA(run, stepTimeout)
 	denied := false
-	report := func(name string, count int, noun string, d time.Duration, err error) {
+	step := func(label string, f func(ctx context.Context) (string, error)) {
+		fmt.Fprintf(w, "%s ... ", label)
+		sctx, cancel := context.WithTimeout(ctx, stepTimeout)
+		defer cancel()
+		start := time.Now()
+		detail, err := f(sctx)
+		took := time.Since(start).Seconds()
 		switch {
 		case err == nil:
-			fmt.Fprintf(w, "%s: ok, %s in %.1fs\n", name, plural(count, noun), d.Seconds())
+			fmt.Fprintf(w, "ok, %s (%.1fs)\n", detail, took)
 		case errors.Is(err, ErrPermissionDenied):
 			denied = true
-			fmt.Fprintf(w, "%s: not authorized (macOS refused after %.1fs)\n", name, d.Seconds())
+			fmt.Fprintf(w, "not authorized (macOS refused after %.1fs)\n", took)
+		case sctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+			fmt.Fprintf(w, "timed out after %.0fs. macOS may be waiting for you to answer a permission dialog (check the screen), or this is just slow\n", took)
 		default:
-			fmt.Fprintf(w, "%s: failed after %.1fs: %v\n", name, d.Seconds(), err)
+			fmt.Fprintf(w, "failed after %.1fs: %v\n", took, err)
 		}
 	}
-	start := time.Now()
-	ev, err := p.Today(ctx)
-	report("Calendar", len(ev), "event", time.Since(start), err)
-	start = time.Now()
-	notes, err := p.Notes(ctx)
-	report("Notes", len(notes), "note", time.Since(start), err)
+	step("Notes", func(c context.Context) (string, error) {
+		n, err := p.Notes(c)
+		return plural(len(n), "note"), err
+	})
+	var names []string
+	step("Calendar list", func(c context.Context) (string, error) {
+		var err error
+		names, err = p.calendarNames(c)
+		return plural(len(names), "calendar"), err
+	})
+	for _, n := range names {
+		step("  "+n, func(c context.Context) (string, error) {
+			ev, err := p.eventsFor(c, n)
+			return plural(len(ev), "event") + " today", err
+		})
+	}
 	if denied {
 		fmt.Fprintln(w, `
 macOS has not allowed this terminal to control Calendar/Notes. Open System Settings > Privacy & Security >
