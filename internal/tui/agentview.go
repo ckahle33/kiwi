@@ -190,7 +190,7 @@ func (m Model) agentKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	n := len(m.panes())
 	switch k.String() {
-	case "esc":
+	case "esc", "q":
 		m.screen = ScreenHome
 	case "up", "k":
 		m.sel = max(m.sel-1, 0)
@@ -295,7 +295,7 @@ func (m Model) agentView() string {
 			dimStyle.Render("It becomes the session's title and the first thing claude is told. Empty starts it with no prompt. enter start · esc cancel"))
 		return strings.Join(lines, "\n")
 	}
-	lines = append(lines, "", dimStyle.Render("↑/↓ select · enter open full screen · n new · x close · s switch model · esc back"))
+	lines = append(lines, "", dimStyle.Render("↑/↓ select · enter open full screen · n new · x close · s switch model · q/esc back"))
 	return strings.Join(lines, "\n")
 }
 

@@ -109,6 +109,20 @@ func (m Model) formKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.form = newCreateForm()
 	}
 	f := m.form
+	if f.text() == nil && k.Type == tea.KeyRunes && len(k.Runes) == 1 { // vim keys, except where letters are typed
+		switch k.Runes[0] {
+		case 'j':
+			k = tea.KeyMsg{Type: tea.KeyDown}
+		case 'k':
+			k = tea.KeyMsg{Type: tea.KeyUp}
+		case 'h':
+			k = tea.KeyMsg{Type: tea.KeyLeft}
+		case 'l':
+			k = tea.KeyMsg{Type: tea.KeyRight}
+		case 'q':
+			k = tea.KeyMsg{Type: tea.KeyEsc}
+		}
+	}
 	switch k.Type {
 	case tea.KeyEsc:
 		return m.cancelForm(), nil
@@ -252,6 +266,6 @@ func (m Model) createView() string {
 	if f.err != "" {
 		lines = append(lines, "  "+warnStyle.Render(f.err), "")
 	}
-	lines = append(lines, "  "+dimStyle.Render("tab / shift+tab move · enter next · esc cancel · click works too"))
+	lines = append(lines, "  "+dimStyle.Render("tab / shift+tab move · enter next · esc cancel · click works too · outside text fields: j k h l move, q cancels"))
 	return strings.Join(lines, "\n")
 }

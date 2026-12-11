@@ -195,3 +195,49 @@ func TestClickingNewSessionOpensThePrompt(t *testing.T) {
 		t.Fatalf("no prompt after clicking the button:\n%s", m.View())
 	}
 }
+
+func TestVimKeysMoveTheSessionListAndQGoesBack(t *testing.T) {
+	m, _, ps := listModel(t, map[string]string{"claude": "cat"}, 3)
+	m = key(m, runes("j"))
+	m = key(m, runes("j"))
+	if m.selected() != ps[2] {
+		t.Fatalf("after j j: selected = %v", m.selected().ID)
+	}
+	m = key(m, runes("k"))
+	if m.selected() != ps[1] {
+		t.Fatalf("after k: selected = %v", m.selected().ID)
+	}
+	m = key(m, runes("q"))
+	if m.screen != ScreenHome {
+		t.Fatalf("q from the list: screen = %v", m.screen)
+	}
+}
+
+func TestVimKeysMoveTheHomeCursorAndQQuitsWhenNothingRuns(t *testing.T) {
+	m := newModel(t, okProvider{})
+	m = key(m, runes("j"))
+	m = key(m, runes("j"))
+	if m.cursor != 2 {
+		t.Fatalf("cursor = %d", m.cursor)
+	}
+	m = key(m, runes("k"))
+	if m.cursor != 1 {
+		t.Fatalf("cursor = %d", m.cursor)
+	}
+	if _, cmd := m.Update(runes("q")); cmd == nil || cmd() != tea.Quit() {
+		t.Fatal("q on home did not quit")
+	}
+}
+
+func TestQInAFullScreenSessionIsTypedNotBack(t *testing.T) {
+	m, _, ps := listModel(t, map[string]string{"claude": "cat"}, 1)
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	for _, r := range "jkq" {
+		m = key(m, runes(string(r)))
+	}
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	waitFor(t, "typed letters reaching the session", func() bool { return screenHas(ps[0], "jkq") })
+	if m.screen != ScreenSession {
+		t.Fatalf("q left the session: %v", m.screen)
+	}
+}

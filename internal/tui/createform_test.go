@@ -197,3 +197,39 @@ func TestFormMouseFocusesFieldAndCancelReturnsHome(t *testing.T) {
 		t.Fatalf("screen=%v form=%v", m.screen, m.form)
 	}
 }
+
+func TestFormVimKeysWorkOutsideTextFieldsAndQCancels(t *testing.T) {
+	m, _ := formModel(t)
+	// in a text field the letters are just text
+	m = key(m, runes("jkq"))
+	if m.form.name != "jkq" || m.form.idx != fieldName || m.screen != ScreenCreate {
+		t.Fatalf("name=%q idx=%d screen=%v", m.form.name, m.form.idx, m.screen)
+	}
+	m.form.idx = fieldChain
+	m = key(m, runes("l"))
+	m = key(m, runes("l"))
+	if m.form.chainCur != 2 {
+		t.Fatalf("chainCur after l l = %d", m.form.chainCur)
+	}
+	m = key(m, runes("h"))
+	if m.form.chainCur != 1 {
+		t.Fatalf("chainCur after h = %d", m.form.chainCur)
+	}
+	m = key(m, runes("j"))
+	if m.form.idx != fieldCreate {
+		t.Fatalf("j should move to the next field, idx = %d", m.form.idx)
+	}
+	m = key(m, runes("l"))
+	if m.form.idx != fieldCancel {
+		t.Fatalf("l on the buttons should move right, idx = %d", m.form.idx)
+	}
+	m = key(m, runes("k"))
+	m = key(m, runes("k"))
+	if m.form.idx != fieldChain {
+		t.Fatalf("k k should move back two fields to the chooser, idx = %d", m.form.idx)
+	}
+	m = key(m, runes("q"))
+	if m.screen != ScreenHome || m.form != nil {
+		t.Fatalf("q did not cancel: screen=%v", m.screen)
+	}
+}
