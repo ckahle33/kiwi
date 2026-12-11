@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,61 @@ func (calendarDeniedProvider) Notes(context.Context) ([]pim.Note, error) {
 func TestCalendarDeniedPointsAtTheCalendarsPaneAndNotesStillShow(t *testing.T) {
 	v := newModel(t, calendarDeniedProvider{}).View()
 	if !strings.Contains(v, "Calendars") || !strings.Contains(v, "workbench ideas") {
+		t.Fatalf("home:\n%s", v)
+	}
+}
+
+type remindersProvider struct {
+	okProvider
+	items []pim.Reminder
+	err   error
+}
+
+func (r remindersProvider) Reminders(context.Context) ([]pim.Reminder, error) { return r.items, r.err }
+
+func midnight(daysAgo int) time.Time {
+	y, m, d := time.Now().Date()
+	return time.Date(y, m, d-daysAgo, 0, 0, 0, 0, time.Local)
+}
+
+func TestHomeListsRemindersOverdueFirstWithHowLateTheyAre(t *testing.T) {
+	v := newModel(t, remindersProvider{items: []pim.Reminder{
+		{Title: "Order the thing", Due: midnight(3)},
+		{Title: "Water the plant", Due: midnight(0)},
+	}}).View()
+	for _, want := range []string{"Reminders", "☐ Order the thing", "overdue 3d", "☐ Water the plant"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("home missing %q:\n%s", want, v)
+		}
+	}
+	if strings.Contains(v, "Water the plant  overdue") || strings.Index(v, "Order the thing") > strings.Index(v, "Water the plant") {
+		t.Errorf("an on-time reminder is marked overdue, or the order is wrong:\n%s", v)
+	}
+}
+
+func TestHomeCapsRemindersAndSaysHowManyMore(t *testing.T) {
+	var items []pim.Reminder
+	for i := 1; i <= 9; i++ {
+		items = append(items, pim.Reminder{Title: fmt.Sprintf("task %d", i), Due: midnight(i)})
+	}
+	v := newModel(t, remindersProvider{items: items}).View()
+	if !strings.Contains(v, "task 6") || strings.Contains(v, "task 7") || !strings.Contains(v, "+3 more") {
+		t.Fatalf("home:\n%s", v)
+	}
+}
+
+func TestHomeSaysWhenNothingIsDueAndHidesTheSectionForProvidersWithoutReminders(t *testing.T) {
+	if v := newModel(t, remindersProvider{}).View(); !strings.Contains(v, "Reminders") || !strings.Contains(v, "nothing due") {
+		t.Fatalf("empty reminders:\n%s", v)
+	}
+	if v := newModel(t, okProvider{}).View(); strings.Contains(v, "Reminders") {
+		t.Fatalf("section shown although the provider has no reminders:\n%s", v)
+	}
+}
+
+func TestRemindersDeniedPointsAtTheRemindersPane(t *testing.T) {
+	v := newModel(t, remindersProvider{err: pim.ErrRemindersDenied}).View()
+	if !strings.Contains(v, "Security > Reminders") || !strings.Contains(v, "workbench ideas") {
 		t.Fatalf("home:\n%s", v)
 	}
 }

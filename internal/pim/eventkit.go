@@ -164,8 +164,44 @@ func (e *eventKit) Today(ctx context.Context) ([]Event, error) {
 	return evs, nil
 }
 
+// Reminders lists incomplete reminders due today or earlier, oldest first.
+func (e *eventKit) Reminders(ctx context.Context) ([]Reminder, error) {
+	path, err := e.helper()
+	if err != nil {
+		return nil, err
+	}
+	out, code, stderr, err := e.run(ctx, path, "reminders")
+	switch {
+	case err != nil:
+		if ctx.Err() != nil {
+			return nil, describeRunError("", err, ctx.Err())
+		}
+		return nil, fmt.Errorf("%w: %v", ErrHelperUnavailable, err)
+	case code == 2:
+		return nil, ErrRemindersDenied
+	case code != 0:
+		return nil, fmt.Errorf("reminders helper: %s", strings.TrimSpace(stderr))
+	}
+	var rs []Reminder
+	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(l, "\t")
+		if len(f) != 7 {
+			continue
+		}
+		n := make([]int, 5)
+		for i := range n {
+			n[i], _ = strconv.Atoi(f[i])
+		}
+		due := time.Date(n[0], time.Month(n[1]), n[2], max(n[3], 0), max(n[4], 0), 0, 0, time.Local)
+		rs = append(rs, Reminder{Title: f[5], List: f[6], Due: due, HasTime: n[3] >= 0})
+	}
+	sort.SliceStable(rs, func(i, j int) bool { return rs[i].Due.Before(rs[j].Due) })
+	return rs, nil
+}
+
 type eventSource interface {
 	Today(ctx context.Context) ([]Event, error)
+	Reminders(ctx context.Context) ([]Reminder, error)
 }
 
 // hybrid reads events with EventKit (falling back to scripting Calendar if the helper cannot be built)
@@ -189,5 +225,8 @@ func (h hybrid) Today(ctx context.Context) ([]Event, error) {
 	}
 	return ev, err
 }
+
+// Reminders has no scripting fallback: without the helper there is no fast, reliable way to read them.
+func (h hybrid) Reminders(ctx context.Context) ([]Reminder, error) { return h.ek.Reminders(ctx) }
 
 func (h hybrid) Notes(ctx context.Context) ([]Note, error) { return h.osa.Notes(ctx) }

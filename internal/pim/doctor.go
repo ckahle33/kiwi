@@ -12,7 +12,7 @@ import (
 // time limit, so it can never sit silent. Run it from the terminal app you use kiwi in: that app is the
 // one macOS asks for permission.
 func Doctor(ctx context.Context, p Provider, w io.Writer, stepTimeout time.Duration) {
-	var calendarDenied, notesDenied bool
+	var calendarDenied, notesDenied, remindersDenied bool
 	step := func(label string, f func(ctx context.Context) (string, error), denied *bool) {
 		fmt.Fprintf(w, "%s ... ", label)
 		sctx, cancel := context.WithTimeout(ctx, stepTimeout)
@@ -23,7 +23,7 @@ func Doctor(ctx context.Context, p Provider, w io.Writer, stepTimeout time.Durat
 		switch {
 		case err == nil:
 			fmt.Fprintf(w, "ok, %s (%.1fs)\n", detail, took)
-		case errors.Is(err, ErrPermissionDenied), errors.Is(err, ErrCalendarDenied):
+		case errors.Is(err, ErrPermissionDenied), errors.Is(err, ErrCalendarDenied), errors.Is(err, ErrRemindersDenied):
 			*denied = true
 			fmt.Fprintf(w, "not authorized (macOS refused after %.1fs)\n", took)
 		case sctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
@@ -40,15 +40,23 @@ func Doctor(ctx context.Context, p Provider, w io.Writer, stepTimeout time.Durat
 		ev, err := p.Today(c)
 		return plural(len(ev), "event") + " today", err
 	}, &calendarDenied)
+	if rp, ok := p.(RemindersProvider); ok {
+		step("Reminders", func(c context.Context) (string, error) {
+			rs, err := rp.Reminders(c)
+			return plural(len(rs), "reminder") + " due today or overdue", err
+		}, &remindersDenied)
+	}
 	if calendarDenied {
 		fmt.Fprintln(w, "\nCalendar: open System Settings > Privacy & Security > Calendars and turn on your terminal app (Full Access).")
+	}
+	if remindersDenied {
+		fmt.Fprintln(w, "\nReminders: open System Settings > Privacy & Security > Reminders and turn on your terminal app (Full Access).")
 	}
 	if notesDenied {
 		fmt.Fprintln(w, "\nNotes: open System Settings > Privacy & Security > Automation, find your terminal app, and switch on Notes.")
 	}
-	if calendarDenied || notesDenied {
-		fmt.Fprintln(w, `If your terminal is not listed (you may have clicked "Don't Allow" earlier), run: tccutil reset Calendar
-or tccutil reset AppleEvents (for Notes), then run kiwi doctor again to get the prompt. A reset applies to every app.`)
+	if calendarDenied || notesDenied || remindersDenied {
+		fmt.Fprintln(w, `If your terminal is not listed (you may have clicked "Don't Allow" earlier), run: tccutil reset Calendar (or Reminders, or AppleEvents for Notes), then run kiwi doctor again to get the prompt. A reset applies to every app.`)
 	}
 }
 

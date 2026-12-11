@@ -390,3 +390,108 @@ func TestDoctorNeverHangsAndNamesTheStepThatDid(t *testing.T) {
 		}
 	}
 }
+
+// --- reminders
+
+func TestEventKitParsesRemindersWithAndWithoutATime(t *testing.T) {
+	var n int
+	var gotArgs []string
+	run := func(ctx context.Context, path string, args ...string) (string, int, string, error) {
+		gotArgs = args
+		return "2026\t12\t4\t8\t30\tFeed the cat\tReminders\n2026\t11\t24\t-1\t-1\tCall the plumber\tHome\n", 0, "", nil
+	}
+	rs, err := newEventKit(t.TempDir(), fakeCompile(&n), run).Reminders(context.Background())
+	if err != nil || len(gotArgs) != 1 || gotArgs[0] != "reminders" {
+		t.Fatalf("err=%v args=%v", err, gotArgs)
+	}
+	if len(rs) != 2 || rs[0].Title != "Call the plumber" || rs[0].HasTime || rs[0].List != "Home" || rs[1].Title != "Feed the cat" || !rs[1].HasTime || rs[1].Due.Hour() != 8 {
+		t.Fatalf("reminders (sorted by due date) = %+v", rs)
+	}
+}
+
+func TestReminderOverdueRules(t *testing.T) {
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.Local)
+	cases := []struct {
+		name string
+		r    Reminder
+		want bool
+	}{
+		{"earlier today with a time", Reminder{Due: time.Date(2026, 12, 11, 8, 0, 0, 0, time.Local), HasTime: true}, true},
+		{"later today with a time", Reminder{Due: time.Date(2026, 12, 11, 15, 0, 0, 0, time.Local), HasTime: true}, false},
+		{"today, date only", Reminder{Due: time.Date(2026, 12, 11, 0, 0, 0, 0, time.Local)}, false},
+		{"yesterday, date only", Reminder{Due: time.Date(2026, 12, 10, 0, 0, 0, 0, time.Local)}, true},
+	}
+	for _, c := range cases {
+		if got := c.r.Overdue(now); got != c.want {
+			t.Errorf("%s: Overdue = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestRemindersExitCodeTwoIsRemindersDenied(t *testing.T) {
+	var n int
+	_, err := newEventKit(t.TempDir(), fakeCompile(&n), helperOut("", 2, "NOT_AUTHORIZED")).Reminders(context.Background())
+	if !errors.Is(err, ErrRemindersDenied) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+type withReminders struct {
+	scripted
+	reminders func(ctx context.Context) ([]Reminder, error)
+}
+
+func (w withReminders) Reminders(ctx context.Context) ([]Reminder, error) { return w.reminders(ctx) }
+
+func TestCacheFetchesRemindersAndKeepsTheirErrorSeparate(t *testing.T) {
+	ok := scripted{
+		events: func(context.Context) ([]Event, error) { return []Event{{Title: "Standup"}}, nil },
+		notes:  func(context.Context) ([]Note, error) { return nil, nil },
+	}
+	c := NewCache(withReminders{ok, func(context.Context) ([]Reminder, error) { return nil, ErrRemindersDenied }}, 0)
+	c.Refresh(context.Background())
+	rs, rerr := c.Reminders()
+	ev, _, _ := c.Snapshot()
+	if !errors.Is(rerr, ErrRemindersDenied) || len(rs) != 0 || len(ev) != 1 {
+		t.Fatalf("rs=%v rerr=%v ev=%v", rs, rerr, ev)
+	}
+	c = NewCache(withReminders{ok, func(context.Context) ([]Reminder, error) { return []Reminder{{Title: "Feed the cat"}}, nil }}, 0)
+	c.Refresh(context.Background())
+	if rs, rerr := c.Reminders(); rerr != nil || len(rs) != 1 {
+		t.Fatalf("rs=%v rerr=%v", rs, rerr)
+	}
+}
+
+func TestCacheStillWorksForProvidersWithoutReminders(t *testing.T) {
+	c := NewCache(scripted{
+		events: func(context.Context) ([]Event, error) { return nil, nil },
+		notes:  func(context.Context) ([]Note, error) { return nil, nil },
+	}, 0)
+	c.Refresh(context.Background())
+	if rs, err := c.Reminders(); len(rs) != 0 || err != nil {
+		t.Fatalf("rs=%v err=%v", rs, err)
+	}
+}
+
+func TestDoctorAlsoChecksRemindersAndSaysWhereToAllowThem(t *testing.T) {
+	var buf strings.Builder
+	p := withReminders{
+		scripted{
+			events: func(context.Context) ([]Event, error) { return nil, nil },
+			notes:  func(context.Context) ([]Note, error) { return nil, nil },
+		},
+		func(context.Context) ([]Reminder, error) { return nil, ErrRemindersDenied },
+	}
+	Doctor(context.Background(), p, &buf, time.Second)
+	for _, want := range []string{"Reminders ... not authorized", "Privacy & Security > Reminders"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q:\n%s", want, buf.String())
+		}
+	}
+	buf.Reset()
+	p.reminders = func(context.Context) ([]Reminder, error) { return []Reminder{{Title: "a"}, {Title: "b"}}, nil }
+	Doctor(context.Background(), p, &buf, time.Second)
+	if !strings.Contains(buf.String(), "Reminders ... ok, 2 reminders") {
+		t.Errorf("doctor output:\n%s", buf.String())
+	}
+}

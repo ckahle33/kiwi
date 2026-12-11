@@ -24,6 +24,30 @@ type Note struct {
 // ErrPermissionDenied means macOS has not granted this program access to Calendar or Notes.
 var ErrPermissionDenied = errors.New("macOS has not granted access to Calendar/Notes")
 
+// Reminder is an incomplete reminder due today or earlier.
+type Reminder struct {
+	Title, List string
+	Due         time.Time
+	HasTime     bool // false when only a date was set
+}
+
+// Overdue reports whether the reminder's due moment has passed: by time when it has one, otherwise by day.
+func (r Reminder) Overdue(now time.Time) bool {
+	if r.HasTime {
+		return r.Due.Before(now)
+	}
+	y, m, d := now.Date()
+	return r.Due.Before(time.Date(y, m, d, 0, 0, 0, 0, now.Location()))
+}
+
+// RemindersProvider is implemented by providers that can also read Reminders.
+type RemindersProvider interface {
+	Reminders(ctx context.Context) ([]Reminder, error)
+}
+
+// ErrRemindersDenied means macOS has not granted this program Reminders access (Privacy & Security > Reminders).
+var ErrRemindersDenied = errors.New("macOS has not granted Reminders access")
+
 // ErrCalendarDenied means macOS has not granted this program Calendar access (Privacy & Security > Calendars).
 var ErrCalendarDenied = errors.New("macOS has not granted Calendar access")
 
@@ -35,14 +59,16 @@ type Provider interface {
 
 // Cache holds the last good data so the UI never waits on AppleScript.
 type Cache struct {
-	p       Provider
-	ttl     time.Duration
-	mu      sync.Mutex
-	events  []Event
-	notes   []Note
-	evErr   error
-	noteErr error
-	fetched time.Time
+	p         Provider
+	ttl       time.Duration
+	mu        sync.Mutex
+	events    []Event
+	notes     []Note
+	evErr     error
+	noteErr   error
+	reminders []Reminder
+	remErr    error
+	fetched   time.Time
 }
 
 // NewCache wraps p; Refresh is a no-op while data is younger than ttl.
@@ -63,16 +89,42 @@ func (c *Cache) Errors() (calendar, notes error) {
 	return c.evErr, c.noteErr
 }
 
+// RemindersEnabled reports whether the provider can read Reminders at all.
+func (c *Cache) RemindersEnabled() bool {
+	_, ok := c.p.(RemindersProvider)
+	return ok
+}
+
+// Reminders returns the cached reminders and the latest error reading them.
+func (c *Cache) Reminders() ([]Reminder, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reminders, c.remErr
+}
+
 // Refresh fetches Calendar and Notes independently and in parallel, so one slow source does not hold the
 // other back; stale data is kept when a fetch fails. Call it from a goroutine.
 func (c *Cache) Refresh(ctx context.Context) {
 	c.mu.Lock()
-	fresh := c.evErr == nil && c.noteErr == nil && !c.fetched.IsZero() && time.Since(c.fetched) < c.ttl
+	fresh := c.evErr == nil && c.noteErr == nil && c.remErr == nil && !c.fetched.IsZero() && time.Since(c.fetched) < c.ttl
 	c.mu.Unlock()
 	if fresh {
 		return
 	}
 	var wg sync.WaitGroup
+	if rp, ok := c.p.(RemindersProvider); ok {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rs, err := rp.Reminders(ctx)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			c.remErr = err
+			if err == nil {
+				c.reminders = rs
+			}
+		}()
+	}
 	wg.Add(2)
 	go func() { // not holding the lock: providers are slow
 		defer wg.Done()
@@ -97,7 +149,7 @@ func (c *Cache) Refresh(ctx context.Context) {
 	}()
 	wg.Wait()
 	c.mu.Lock()
-	if c.evErr == nil && c.noteErr == nil {
+	if c.evErr == nil && c.noteErr == nil && c.remErr == nil {
 		c.fetched = time.Now()
 	}
 	c.mu.Unlock()
