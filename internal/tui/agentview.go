@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -63,10 +64,11 @@ func (m Model) panes() []*Pane {
 	return nil
 }
 
-// fitOpenPane resizes the open session to fill the window (minus a header and a footer line).
+// fitOpenPane resizes the open session to its column (and a header and a footer line shorter than the window).
 func (m Model) fitOpenPane() {
 	if mg := m.mgr(); mg != nil && m.openPane != nil {
-		mg.ResizePane(m.openPane, m.height-2, m.width)
+		_, centerW, _ := m.sessionLayout()
+		mg.ResizePane(m.openPane, m.height-2, centerW)
 	}
 }
 
@@ -308,11 +310,87 @@ func (m Model) agentView() string {
 	return strings.Join(lines, "\n")
 }
 
+// Total widths (borders included) of the sidebars that stay on screen around a full-screen session.
+const (
+	sideLeftW  = 26
+	sideRightW = 34
+)
+
+// sessionLayout splits the window into the agents sidebar, the session column and the Today/Reminders/Notes
+// sidebar. Narrow windows drop the right sidebar first, then the left, so the session never gets cramped.
+func (m Model) sessionLayout() (left, center, right int) {
+	switch {
+	case m.width >= 120:
+		left, right = sideLeftW, sideRightW
+	case m.width >= 90:
+		left = sideLeftW
+	}
+	return left, m.width - left - right, right
+}
+
+// sideHit says what a row of the agents sidebar opens when clicked.
+type sideHit struct {
+	agent string
+	pane  *Pane
+}
+
+// leftSidebar lists the agents, with the current agent's sessions under it. hits[i] belongs to lines[i].
+func (m Model) leftSidebar(inner int) (lines []string, hits []sideHit) {
+	add := func(s string, h sideHit) { lines, hits = append(lines, s), append(hits, h) }
+	add(titleStyle.Render("Agents"), sideHit{})
+	mg := m.mgr()
+	for _, a := range m.deps.Config.Agents {
+		count, dot := 0, "○"
+		if mg != nil {
+			if count = mg.Count(a.Name); count > 0 {
+				dot = stateStyle(mg.Status(a.Name)).Render("●")
+			}
+		}
+		row := fmt.Sprintf("%s %s", dot, clip(a.Name, inner-6))
+		if count > 0 {
+			row += dimStyle.Render(fmt.Sprintf(" %d", count))
+		}
+		if a.Name == m.current {
+			row = reverse.Render(row)
+		}
+		add(row, sideHit{agent: a.Name})
+		if a.Name != m.current || mg == nil {
+			continue
+		}
+		for _, p := range mg.Panes(a.Name) {
+			t := "  ▸ " + clip(p.Title(), inner-4)
+			if p == m.openPane {
+				t = accent.Render(t)
+			}
+			add(t, sideHit{agent: a.Name, pane: p})
+		}
+	}
+	return lines, hits
+}
+
+// box draws lines in a bordered box of the given total size, cutting what does not fit.
+func box(lines []string, totalW, totalH int) string {
+	if n := totalH - 2; len(lines) > n {
+		lines = lines[:max(n, 0)]
+	}
+	return boxStyle.Width(totalW - 2).Height(totalH - 2).Render(strings.Join(lines, "\n"))
+}
+
+// fit cuts or pads a line to exactly w columns.
+func fit(l string, w int) string {
+	l = ansi.Truncate(l, w, "")
+	if pad := w - lipgloss.Width(l); pad > 0 {
+		l += strings.Repeat(" ", pad)
+	}
+	return l
+}
+
 func (m Model) sessionView() string {
 	p := m.openPane
 	if p == nil {
 		return "no session open"
 	}
+	leftW, centerW, rightW := m.sessionLayout()
 	state := p.State().String()
 	foot := dimStyle.Render("esc back to the list · ctrl+e sends Esc to the session")
 	if p.Exited() {
@@ -321,8 +399,51 @@ func (m Model) sessionView() string {
 	} else if p.Pending() {
 		foot = warnStyle.Render("Quota hit. Press esc, then y to switch to the next tool.")
 	}
-	head := titleStyle.Render(fmt.Sprintf("%s · %s · %s · %s", p.Title(), p.ID, p.Tool(), state))
-	lines := p.LinesWithCursor()
-	lines = lines[:min(len(lines), max(m.height-2, 1))]
-	return head + "\n" + strings.Join(lines, "\n") + "\n" + foot
+	rows := max(m.height-2, 1)
+	lines := []string{titleStyle.Render(fmt.Sprintf("%s · %s · %s · %s", p.Title(), p.ID, p.Tool(), state))}
+	term := p.LinesWithCursor()
+	lines = append(lines, term[:min(len(term), rows)]...)
+	for len(lines) < rows+1 {
+		lines = append(lines, "")
+	}
+	lines = append(lines, foot)
+	for i := range lines {
+		lines[i] = fit(lines[i], centerW)
+	}
+	parts := []string{}
+	if leftW > 0 {
+		ls, _ := m.leftSidebar(leftW - 4)
+		parts = append(parts, box(ls, leftW, m.height))
+	}
+	parts = append(parts, strings.Join(lines, "\n"))
+	if rightW > 0 {
+		rs, _, _ := m.rightPaneW(rightW - 4)
+		parts = append(parts, box(rs, rightW, m.height))
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, parts...)
+}
+
+// sessionClick handles a click on a sidebar beside a full-screen session.
+func (m Model) sessionClick(x, y int) (Model, tea.Cmd) {
+	leftW, _, rightW := m.sessionLayout()
+	switch {
+	case x < leftW:
+		_, hits := m.leftSidebar(leftW - 4)
+		if i := y - 1; i >= 0 && i < len(hits) { // the box's top border is row 0
+			switch h := hits[i]; {
+			case h.pane != nil:
+				m.current, m.openPane = h.agent, h.pane
+				m.fitOpenPane()
+			case h.agent != "":
+				m.openPane = nil
+				return m.enterAgent(h.agent), nil
+			}
+		}
+	case rightW > 0 && x >= m.width-rightW && m.deps.PIM != nil:
+		_, at, notes := m.rightPaneW(rightW - 4)
+		if i := y - 1 - at; at >= 0 && i >= 0 && i < len(notes) {
+			return m, m.openNoteCmd(notes[i])
+		}
+	}
+	return m, nil
 }

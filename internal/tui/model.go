@@ -146,6 +146,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.homeClick(msg.X, msg.Y)
 			case ScreenAgent:
 				return m.agentClick(msg.X, msg.Y), nil
+			case ScreenSession:
+				return m.sessionClick(msg.X, msg.Y)
 			case ScreenCreate:
 				return m.formClick(msg.X, msg.Y), nil
 			}
@@ -201,6 +203,9 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if _, _, notes := m.rightPane(); len(notes) > 0 {
 				m.focusNotes = !m.focusNotes
 				m.noteCursor = 0
+				m.notice = ""
+			} else {
+				m.notice = "no notes to select: add notes to the kiwi folder in Notes (press c to create the folder if it is missing)"
 			}
 		case "c":
 			if m.deps.PIM != nil {

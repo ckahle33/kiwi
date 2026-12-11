@@ -81,6 +81,11 @@ func (m Model) rightWidths() (leftW, inner int) {
 // so the row of each note is known exactly and mouse clicks can be matched to it.
 func (m Model) rightPane() (lines []string, notesAt int, notes []pim.Note) {
 	_, inner := m.rightWidths()
+	return m.rightPaneW(inner)
+}
+
+// rightPaneW is rightPane for a given text width, so the same column can sit beside a session.
+func (m Model) rightPaneW(inner int) (lines []string, notesAt int, notes []pim.Note) {
 	wrap := lipgloss.NewStyle().Width(inner)
 	add := func(ls ...string) {
 		for _, l := range ls {

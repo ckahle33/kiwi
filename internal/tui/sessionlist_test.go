@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,11 +67,11 @@ func TestEscStepsBackThroughScreens(t *testing.T) {
 	}
 }
 
-func TestSessionScreenSizesTheSessionToTheWholeWindow(t *testing.T) {
+func TestSessionScreenSizesTheSessionToItsColumn(t *testing.T) {
 	m, _, ps := listModel(t, map[string]string{"claude": "stty size; cat"}, 1)
 	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	waitFor(t, "full-window size", func() bool { return screenHas(ps[0], "28 100") })
-	_ = m
+	_, centerW, _ := m.sessionLayout()
+	waitFor(t, "centre-column size", func() bool { return screenHas(ps[0], "28 "+fmt.Sprint(centerW)) })
 }
 
 func TestCtrlEForwardsLiteralEsc(t *testing.T) {
