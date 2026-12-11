@@ -3,6 +3,7 @@ package pim
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,13 +29,24 @@ func TestParseEventsFromScriptOutput(t *testing.T) {
 }
 
 func TestParseNotes(t *testing.T) {
-	p := NewOSAScript(fakeRunner("x-coredata://1\tworkbench ideas\nx-coredata://2\tcreator list\n", nil))
+	p := NewOSAScript(fakeRunner("x-coredata://1\tworkbench ideas\t2026\t12\t1\t9\t0\nx-coredata://2\tcreator list\t2026\t12\t10\t9\t0\n", nil))
 	n, err := p.Notes(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(n) != 2 || n[0].ID != "x-coredata://1" || n[1].Title != "creator list" {
-		t.Fatalf("notes = %+v", n)
+	if len(n) != 2 || n[0].ID != "x-coredata://2" || n[0].Title != "creator list" || n[1].Title != "workbench ideas" {
+		t.Fatalf("notes should be newest first: %+v", n)
+	}
+}
+
+func TestNotesCappedAtEightNewestFirst(t *testing.T) {
+	var sb strings.Builder
+	for i := 1; i <= 20; i++ {
+		fmt.Fprintf(&sb, "id%d\tnote %d\t2026\t12\t%d\t9\t0\n", i, i, i)
+	}
+	n, err := NewOSAScript(fakeRunner(sb.String(), nil)).Notes(context.Background())
+	if err != nil || len(n) != 8 || n[0].Title != "note 20" || n[7].Title != "note 13" {
+		t.Fatalf("n=%+v err=%v", n, err)
 	}
 }
 
@@ -91,4 +103,62 @@ func TestCacheSnapshotNeverBlocks(t *testing.T) {
 		t.Fatal("Snapshot blocked behind a slow refresh")
 	}
 	close(s.release)
+}
+
+type split struct {
+	release chan struct{}
+}
+
+func (s split) Today(ctx context.Context) ([]Event, error) {
+	<-s.release
+	return nil, errors.New("calendar timed out")
+}
+func (s split) Notes(ctx context.Context) ([]Note, error) {
+	return []Note{{ID: "1", Title: "fast note"}}, nil
+}
+
+func TestSlowCalendarDoesNotHoldBackNotes(t *testing.T) {
+	s := split{release: make(chan struct{})}
+	c := NewCache(s, 0)
+	go c.Refresh(context.Background())
+	waitUntil(t, func() bool { _, n, _ := c.Snapshot(); return len(n) == 1 })
+	close(s.release)
+}
+
+func TestErrorsAreReportedPerSource(t *testing.T) {
+	s := split{release: make(chan struct{})}
+	close(s.release)
+	c := NewCache(s, 0)
+	c.Refresh(context.Background())
+	evErr, noteErr := c.Errors()
+	if evErr == nil || !strings.Contains(evErr.Error(), "calendar timed out") || noteErr != nil {
+		t.Fatalf("evErr=%v noteErr=%v", evErr, noteErr)
+	}
+}
+
+func waitUntil(t *testing.T, cond func() bool) {
+	t.Helper()
+	for i := 0; i < 60; i++ {
+		if cond() {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("timed out")
+}
+
+func TestDoctorReportsEachSourceAndHintsOnPermission(t *testing.T) {
+	var buf strings.Builder
+	Doctor(context.Background(), fakeRunner("", errors.New(deniedText)), &buf)
+	out := buf.String()
+	for _, want := range []string{"Calendar", "Notes", "not authorized", "Automation", "tccutil reset AppleEvents"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("doctor output missing %q:\n%s", want, out)
+		}
+	}
+	buf.Reset()
+	Doctor(context.Background(), fakeRunner("2026\t12\t11\t10\t0\tStandup\n", nil), &buf)
+	if !strings.Contains(buf.String(), "1 event") {
+		t.Errorf("doctor did not report success:\n%s", buf.String())
+	}
 }

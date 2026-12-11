@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -60,28 +61,39 @@ func (m Model) calendarLines() []string {
 	if m.deps.PIM == nil {
 		return []string{dimStyle.Render("Calendar and Notes are not connected.")}
 	}
-	events, notes, err := m.deps.PIM.Snapshot()
+	events, notes, _ := m.deps.PIM.Snapshot()
+	evErr, noteErr := m.deps.PIM.Errors()
 	var out []string
 	out = append(out, titleStyle.Render("Today"))
 	for _, e := range events {
 		out = append(out, fmt.Sprintf("%s %s", e.Start.Format("15:04"), e.Title))
 	}
-	if len(events) == 0 && err == nil {
+	if len(events) == 0 && evErr == nil {
 		out = append(out, dimStyle.Render("nothing scheduled"))
 	}
+	out = append(out, m.sourceProblem("Calendar", evErr)...)
 	out = append(out, "", titleStyle.Render("Notes"))
 	for _, n := range notes {
 		out = append(out, "▸ "+n.Title)
 	}
-	if err != nil {
-		if strings.Contains(err.Error(), pim.ErrPermissionDenied.Error()) {
-			out = append(out, "", warnStyle.Render("Calendar/Notes access needed."),
-				"Open System Settings > Privacy &", "Security > Automation and allow", "your terminal to control Calendar", "and Notes, then restart kiwi.")
-		} else {
-			out = append(out, "", warnStyle.Render("Could not read Calendar/Notes."))
-		}
-	}
+	out = append(out, m.sourceProblem("Notes", noteErr)...)
 	return out
+}
+
+// sourceProblem explains a failed Calendar or Notes read, with the real error text.
+func (m Model) sourceProblem(name string, err error) []string {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, pim.ErrPermissionDenied):
+		return []string{warnStyle.Render(name + ": access needed."),
+			"Allow your terminal in", "System Settings > Privacy &", "Security > Automation, or", "run kiwi doctor in a terminal."}
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	if r := []rune(msg); len(r) > 70 {
+		msg = string(r[:70]) + "…"
+	}
+	return []string{warnStyle.Render(name + ": " + msg), dimStyle.Render("run kiwi doctor for details")}
 }
 
 // screen renders the current screen, unpainted.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +99,23 @@ func TestPermissionDeniedShowsGrantAccessMessage(t *testing.T) {
 	}
 	if !strings.Contains(v, "docs") || !strings.Contains(v, "deploy") {
 		t.Errorf("agents missing when access denied:\n%s", v)
+	}
+}
+
+type brokenProvider struct{}
+
+func (brokenProvider) Today(context.Context) ([]pim.Event, error) {
+	return nil, errors.New("Calendar got an error: Application isn't running. (-600)")
+}
+func (brokenProvider) Notes(context.Context) ([]pim.Note, error) {
+	return nil, errors.New("signal: killed")
+}
+
+func TestHomeShowsTheRealErrorForEachSource(t *testing.T) {
+	v := newModel(t, brokenProvider{}).View()
+	for _, want := range []string{"Calendar:", "-600", "Notes:", "signal: killed"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("home missing %q:\n%s", want, v)
+		}
 	}
 }

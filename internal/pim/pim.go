@@ -17,6 +17,7 @@ type Event struct {
 // Note is one Apple Note.
 type Note struct {
 	ID, Title string
+	Modified  time.Time
 }
 
 // ErrPermissionDenied means macOS has not granted this program access to Calendar or Notes.
@@ -35,41 +36,64 @@ type Cache struct {
 	mu      sync.Mutex
 	events  []Event
 	notes   []Note
-	err     error
+	evErr   error
+	noteErr error
 	fetched time.Time
 }
 
 // NewCache wraps p; Refresh is a no-op while data is younger than ttl.
 func NewCache(p Provider, ttl time.Duration) *Cache { return &Cache{p: p, ttl: ttl} }
 
-// Snapshot returns the cached data and the error from the latest refresh (nil if it succeeded).
+// Snapshot returns the cached data and the combined error from the latest refresh (nil if both succeeded).
 // It never calls the provider.
 func (c *Cache) Snapshot() ([]Event, []Note, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.events, c.notes, c.err
+	return c.events, c.notes, errors.Join(c.evErr, c.noteErr)
 }
 
-// Refresh fetches fresh data, keeping stale data if the fetch fails. Call it from a goroutine.
+// Errors returns the latest error for Calendar and for Notes separately.
+func (c *Cache) Errors() (calendar, notes error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evErr, c.noteErr
+}
+
+// Refresh fetches Calendar and Notes independently and in parallel, so one slow source does not hold the
+// other back; stale data is kept when a fetch fails. Call it from a goroutine.
 func (c *Cache) Refresh(ctx context.Context) {
 	c.mu.Lock()
-	fresh := c.err == nil && !c.fetched.IsZero() && time.Since(c.fetched) < c.ttl
+	fresh := c.evErr == nil && c.noteErr == nil && !c.fetched.IsZero() && time.Since(c.fetched) < c.ttl
 	c.mu.Unlock()
 	if fresh {
 		return
 	}
-	ev, err1 := c.p.Today(ctx) // not holding the lock: providers are slow
-	notes, err2 := c.p.Notes(ctx)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { // not holding the lock: providers are slow
+		defer wg.Done()
+		ev, err := c.p.Today(ctx)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.evErr = err
+		if err == nil {
+			c.events = ev
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		notes, err := c.p.Notes(ctx)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.noteErr = err
+		if err == nil {
+			c.notes = notes
+		}
+	}()
+	wg.Wait()
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err1 == nil {
-		c.events = ev
-	}
-	if err2 == nil {
-		c.notes = notes
-	}
-	c.err = errors.Join(err1, err2)
-	if c.err == nil {
+	if c.evErr == nil && c.noteErr == nil {
 		c.fetched = time.Now()
 	}
+	c.mu.Unlock()
 }

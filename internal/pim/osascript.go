@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -32,17 +33,22 @@ tell application "Calendar"
 end tell
 return out`
 
+// Notes are read with bulk property fetches (one Apple event per property, not one per note), which is far
+// faster than looping over note objects. Lines are: id, name, year, month, day, hour, minute (modified).
 const notesScript = `
-set out to ""
-set i to 0
 tell application "Notes"
-	repeat with n in notes
-		set i to i + 1
-		if i > 8 then exit repeat
-		set out to out & (id of n) & tab & (name of n) & linefeed
-	end repeat
+	set theIDs to id of every note
+	set theNames to name of every note
+	set theDates to modification date of every note
 end tell
+set out to ""
+repeat with i from 1 to count of theIDs
+	set d to item i of theDates
+	set out to out & (item i of theIDs) & tab & (item i of theNames) & tab & (year of d) & tab & ((month of d) as integer) & tab & (day of d) & tab & (hours of d) & tab & (minutes of d) & linefeed
+end repeat
 return out`
+
+const maxNotes = 8
 
 type osa struct {
 	run func(ctx context.Context, script string) (string, error)
@@ -99,10 +105,16 @@ func (o osa) Notes(ctx context.Context) ([]Note, error) {
 	}
 	var notes []Note
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
-		f := strings.SplitN(l, "\t", 2)
-		if len(f) == 2 {
-			notes = append(notes, Note{ID: f[0], Title: f[1]})
+		f := strings.Split(l, "\t")
+		if len(f) != 7 {
+			continue
 		}
+		n := make([]int, 5)
+		for i := range n {
+			n[i], _ = strconv.Atoi(strings.TrimSpace(f[2+i]))
+		}
+		notes = append(notes, Note{ID: f[0], Title: f[1], Modified: time.Date(n[0], time.Month(n[1]), n[2], n[3], n[4], 0, 0, time.Local)})
 	}
-	return notes, nil
+	sort.SliceStable(notes, func(i, j int) bool { return notes[i].Modified.After(notes[j].Modified) })
+	return notes[:min(len(notes), maxNotes)], nil
 }
