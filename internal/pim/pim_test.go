@@ -162,3 +162,17 @@ func TestDoctorReportsEachSourceAndHintsOnPermission(t *testing.T) {
 		t.Errorf("doctor did not report success:\n%s", buf.String())
 	}
 }
+
+func TestRunErrorsAlwaysSayWhatWentWrong(t *testing.T) {
+	exit := errors.New("exit status 1")
+	if got := describeRunError("  script error text \n", exit, nil); got.Error() != "script error text" {
+		t.Fatalf("got %q", got)
+	}
+	if got := describeRunError("", errors.New("signal: killed"), nil); got.Error() != "signal: killed" {
+		t.Fatalf("empty output should fall back to the exec error: %q", got)
+	}
+	got := describeRunError("", errors.New("signal: killed"), context.DeadlineExceeded)
+	if !strings.Contains(got.Error(), "timed out") || !strings.Contains(got.Error(), "permission dialog") {
+		t.Fatalf("timeout message = %q", got)
+	}
+}

@@ -2,7 +2,7 @@ package pim
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -63,9 +63,20 @@ func NewOSAScript(run func(ctx context.Context, script string) (string, error)) 
 func RunOSAScript(ctx context.Context, script string) (string, error) {
 	out, err := exec.CommandContext(ctx, "osascript", "-e", script).CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("%s", strings.TrimSpace(string(out)))
+		return "", describeRunError(string(out), err, ctx.Err())
 	}
 	return string(out), nil
+}
+
+// describeRunError turns a failed osascript run into a message that is never empty.
+func describeRunError(out string, err, ctxErr error) error {
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		return errors.New("timed out. macOS may be waiting for you to answer a permission dialog, or the app is slow to start")
+	}
+	if msg := strings.TrimSpace(out); msg != "" {
+		return errors.New(msg)
+	}
+	return err
 }
 
 func mapErr(err error) error {
