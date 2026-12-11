@@ -58,7 +58,7 @@ func (m Model) mgr() *Manager {
 
 func (m Model) panes() []*Pane {
 	if mg := m.mgr(); mg != nil {
-		return mg.Panes(m.current)
+		return mg.Panes(m.keyOf(m.current))
 	}
 	return nil
 }
@@ -68,14 +68,14 @@ func (m Model) panes() []*Pane {
 func (m Model) fitOpenPane() {
 	if mg := m.mgr(); mg != nil && m.openPane != nil {
 		m.screen = ScreenSession // the session's box has no side padding
-		mg.ResizePane(m.openPane, max(m.height-5, 1), m.centerInner())
+		mg.ResizePane(m.openPane, max(m.height-6, 1), m.centerInner())
 	}
 }
 
 // enterAgent opens an agent straight on the new-session prompt; esc from it shows the agent's session list.
 func (m Model) enterAgent(name string) Model {
 	m.screen, m.current, m.sel, m.focus = ScreenAgent, name, 0, FocusCenter
-	for i, a := range m.deps.Config.Agents {
+	for i, a := range m.agents() {
 		if a.Name == name {
 			m.cursor = i
 		}
@@ -119,15 +119,15 @@ func (m Model) newSession(task string) Model {
 	if mg == nil {
 		return m
 	}
-	for _, a := range m.deps.Config.Agents {
+	for _, a := range m.agents() {
 		if a.Name == m.current {
-			p, err := mg.NewSession(a, task, max(m.height-5, 3), max(m.centerInner(), 10))
+			p, err := mg.NewSession(a, task, max(m.height-6, 3), max(m.centerInner(), 10))
 			if err != nil {
 				m.notice = err.Error()
 				break
 			}
 			m.notice = ""
-			m.sel = len(mg.Panes(a.Name)) - 1
+			m.sel = len(mg.Panes(a.Key())) - 1
 			m.screen, m.openPane = ScreenSession, p // a new session opens full screen straight away
 			m.fitOpenPane()
 		}
@@ -154,7 +154,7 @@ func (m Model) openSelected() Model {
 func (m Model) closeSession(p *Pane) Model {
 	if mg := m.mgr(); mg != nil && p != nil {
 		mg.Close(p)
-		m.sel = max(min(m.sel, len(mg.Panes(m.current))-1), 0)
+		m.sel = max(min(m.sel, len(mg.Panes(m.keyOf(m.current)))-1), 0)
 	}
 	return m
 }
@@ -228,7 +228,7 @@ func (m Model) agentKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.switchSelected(), nil
 	case "y", "ctrl+y":
 		if mg := m.mgr(); mg != nil {
-			mg.Confirm(m.current)
+			mg.Confirm(m.keyOf(m.current))
 		}
 	case "c":
 		return m.createFolderIfMissing()
@@ -285,7 +285,7 @@ func (m Model) agentView(inner int) string {
 	if mg == nil {
 		return head + "\n\n(no session manager)"
 	}
-	panes := mg.Panes(m.current)
+	panes := mg.Panes(m.keyOf(m.current))
 	lines := []string{head, ""}
 	if len(panes) == 0 {
 		lines = append(lines, "  No sessions yet. Press n or click [+ New session] to start one.")
@@ -303,7 +303,7 @@ func (m Model) agentView(inner int) string {
 			notes = append(notes, dimStyle.Render(p.ID+": "+p.Note()))
 		}
 	}
-	for _, o := range mg.Overlaps(m.current) {
+	for _, o := range mg.Overlaps(m.keyOf(m.current)) {
 		notes = append(notes, warnStyle.Render(fmt.Sprintf("overlap: %s was changed while %s were both working", o.File, strings.Join(o.Sessions, " and "))))
 	}
 	if m.notice != "" {

@@ -71,7 +71,7 @@ func TestSessionScreenSizesTheSessionToItsColumn(t *testing.T) {
 	m, _, ps := listModel(t, map[string]string{"claude": "stty size; cat"}, 1)
 	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
 	_, centerW, _ := m.layout()
-	waitFor(t, "centre-column size", func() bool { return screenHas(ps[0], "25 "+fmt.Sprint(centerW-2)) })
+	waitFor(t, "centre-column size", func() bool { return screenHas(ps[0], "24 "+fmt.Sprint(centerW-2)) })
 }
 
 func TestCtrlEForwardsLiteralEsc(t *testing.T) {

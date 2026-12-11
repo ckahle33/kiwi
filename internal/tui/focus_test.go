@@ -16,7 +16,7 @@ var tabKey = tea.KeyMsg{Type: tea.KeyTab}
 func thickCols(view string) []int {
 	var cols []int
 	x := 0
-	for _, r := range strings.Split(ansi.Strip(view), "\n")[0] {
+	for _, r := range strings.Split(ansi.Strip(view), "\n")[1] { // row 0 is the project tabs
 		if r == '┏' {
 			cols = append(cols, x)
 		}
@@ -202,7 +202,7 @@ func clickIn(m Model, cx, cy int) Model {
 	if m.screen == ScreenSession {
 		pad = 1
 	}
-	return click(m, left+pad+cx, cy+1)
+	return click(m, left+pad+cx, cy+2) // tab row, then the box's top border
 }
 
 var (

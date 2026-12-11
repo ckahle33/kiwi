@@ -9,7 +9,7 @@ Needs Go 1.27+, git, and `claude`, `codex` or `gemini` on your `PATH`. Xcode com
 ```
 git clone https://github.com/ckahle33/kiwi.git && cd kiwi
 go build -o kiwi ./cmd/kiwi
-kiwi --repo ~/src/myapp     # or run kiwi inside the repo
+kiwi --repo ~/src/myapp     # or run kiwi inside the repo; later runs reopen your projects
 ```
 
 ## Use
@@ -18,12 +18,14 @@ kiwi --repo ~/src/myapp     # or run kiwi inside the repo
 2. `enter` on an agent, type a task. It becomes the session's title and first prompt.
 3. `esc` goes back: session → session list → home.
 
-The focused area has a thick blue border. The status bar shows its keys.
+Each repo is a project tab across the top; a tab shows ● when its sessions run and ! when one needs you. The focused area has a thick blue border. The status bar shows its keys.
 
 | Key | Does |
 |---|---|
 | `tab` / `ctrl+]` | Next area (in a session, tab goes to the session; use `ctrl+]`) |
 | `option+←/→` | Area to the left or right |
+| `ctrl+←/→` | Previous / next project tab (`[` `]` on home) |
+| `ctrl+t` / `ctrl+w` | Add a project from a folder / close its tab (stops its sessions, keeps its agents) |
 | `j` `k` `enter` `esc` | Move, open, back |
 | `n` | New agent, session, or note (in the Notes box) |
 | `x` / `s` / `y` | Close session / switch tool / approve quota switch |
@@ -33,12 +35,12 @@ The focused area has a thick blue border. The status bar shows its keys.
 
 ## Notes
 
-- Worktrees live in `<repo>-worktrees/<agent>`; agents in `~/.config/kiwi/agents.json`.
+- Worktrees live in `<repo>-worktrees/<agent>`; projects and agents in `~/.config/kiwi/agents.json`. Agent names only need to be unique within a project.
 - Sessions get `KIWI_PORT_BASE` (8000, 8100, …) so dev servers don't collide.
 - On quota, kiwi asks once, then restarts the next tool in the same worktree with the task, git diff and recent output.
 - Calendar, Reminders and Notes are read-only; kiwi only reads the `kiwi` Notes folder. `kiwi doctor` checks access.
-- Option+arrows don't work in Terminal.app; use `tab` / `ctrl+]`.
+- Option+arrows don't work in Terminal.app; use `tab` / `ctrl+]`. macOS uses ctrl+←/→ to switch Spaces unless you turn that off; `[` `]` or clicking a tab always work.
 
 ## Limits
 
-One repo per run. Sessions stop when kiwi quits. Gemini/Codex quota detection is unverified.
+Sessions stop when kiwi quits. Gemini/Codex quota detection is unverified.

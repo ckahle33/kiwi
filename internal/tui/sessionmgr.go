@@ -98,8 +98,8 @@ func (m *Manager) NewSession(a config.Agent, task string, rows, cols int) (*Pane
 		}
 		m.mu.Lock()
 		m.next++
-		p := &Pane{ID: fmt.Sprintf("%s/s%d", a.Name, m.next), Agent: a.Name, Task: task, rows: rows, cols: cols}
-		m.agents[a.Name] = a
+		p := &Pane{ID: fmt.Sprintf("%s/s%d", a.Name, m.next), Agent: a.Key(), Task: task, rows: rows, cols: cols}
+		m.agents[a.Key()] = a
 		m.mu.Unlock()
 		if err := m.start(p, t, task); err != nil { // the task is the first input to the tool
 			return nil, err
@@ -110,7 +110,7 @@ func (m *Manager) NewSession(a config.Agent, task string, rows, cols int) (*Pane
 			p.mu.Unlock()
 		}
 		m.mu.Lock()
-		m.panes[a.Name] = append(m.panes[a.Name], p)
+		m.panes[a.Key()] = append(m.panes[a.Key()], p)
 		m.mu.Unlock()
 		return p, nil
 	}

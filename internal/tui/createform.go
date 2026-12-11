@@ -91,14 +91,14 @@ func (m Model) submitForm() Model {
 	if f.err = f.validate(); f.err != "" {
 		return m
 	}
-	err := CreateAgent(m.deps, NewAgent{Name: strings.TrimSpace(f.name), Branch: strings.TrimSpace(f.branch),
+	err := CreateAgent(m.deps, NewAgent{Project: m.tab, Name: strings.TrimSpace(f.name), Branch: strings.TrimSpace(f.branch),
 		Setup: splitList(f.setup, "|"), Chain: f.chain})
 	if err != nil {
 		f.err = err.Error()
 		return m
 	}
 	m.screen, m.form = ScreenHome, nil
-	m.cursor = len(m.deps.Config.Agents) - 1
+	m.cursor = len(m.agents()) - 1
 	return m
 }
 

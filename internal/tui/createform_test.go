@@ -65,13 +65,13 @@ func TestDeleteDirtyAgentRefusesUnlessForced(t *testing.T) {
 	}
 	wt := d.Config.Agents[0].WorktreePath
 	os.WriteFile(filepath.Join(wt, "tracked.txt"), []byte("dirty"), 0o644)
-	if err := DeleteAgent(d, "docs", false); !errors.Is(err, worktree.ErrDirty) {
+	if err := DeleteAgent(d, d.Config.Agents[0].Project, "docs", false); !errors.Is(err, worktree.ErrDirty) {
 		t.Fatalf("err = %v", err)
 	}
 	if len(d.Config.Agents) != 1 {
 		t.Fatal("agent removed despite refusal")
 	}
-	if err := DeleteAgent(d, "docs", true); err != nil {
+	if err := DeleteAgent(d, d.Config.Agents[0].Project, "docs", true); err != nil {
 		t.Fatal(err)
 	}
 	if len(d.Config.Agents) != 0 {

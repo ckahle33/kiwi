@@ -46,6 +46,11 @@ type Model struct {
 	current       string // agent shown in ScreenAgent
 	cursor        int    // highlighted agent on the home screen
 	focus         Focus  // the area of the screen that has the keyboard
+	tab           string // project whose tab is showing
+	tabs          map[string]tabState
+	askProject    bool // the new-project prompt is open
+	projectText   string
+	projectErr    string
 	sideCursor    int    // highlighted row of the agents sidebar while it has focus
 	noteCursor    int    // highlighted note
 	askNote       bool   // the new-note title prompt is open in the notes box
@@ -61,7 +66,28 @@ type Model struct {
 }
 
 // New returns the root model.
-func New(d Deps) tea.Model { return Model{deps: d, width: 100, height: 30} }
+func New(d Deps) tea.Model {
+	m := Model{deps: d, width: 100, height: 30}
+	if d.Config == nil {
+		return m
+	}
+	d.Config.AdoptOldAgents()
+	var start config.Project
+	switch {
+	case d.Repo != "":
+		start = d.Config.ProjectFor(d.Repo)
+	case len(m.visibleProjects()) > 0:
+		start = m.visibleProjects()[0]
+	case len(d.Config.Projects) > 0:
+		start = d.Config.Projects[0]
+	default:
+		start = d.Config.ProjectFor("")
+	}
+	d.Config.SetHidden(start.Name, false)
+	m.tab = start.Name
+	m.saveConfig()
+	return m
+}
 
 type pimMsg struct{}
 
@@ -183,7 +209,23 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.confirmQuit = false
 		return m, nil
 	}
+	if m.askProject {
+		return m.projectKey(k)
+	}
 	switch k.String() {
+	case "ctrl+right":
+		return m.switchTab(1), nil
+	case "ctrl+left":
+		return m.switchTab(-1), nil
+	case "ctrl+t":
+		if !m.sessionHasKeys() {
+			m.askProject, m.projectText, m.projectErr = true, "", ""
+			return m, nil
+		}
+	case "ctrl+w":
+		if !m.sessionHasKeys() {
+			return m.closeTab(), nil
+		}
 	case "ctrl+]":
 		return m.cycleFocus(), nil
 	case "alt+left":
@@ -203,8 +245,13 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	switch m.screen {
 	case ScreenHome:
-		n := len(m.deps.Config.Agents)
+		agents := m.agents()
+		n := len(agents)
 		switch k.String() {
+		case "[":
+			return m.switchTab(-1), nil
+		case "]":
+			return m.switchTab(1), nil
 		case "ctrl+c", "q":
 			if mg := m.mgr(); mg != nil && mg.Total() > 0 {
 				m.confirmQuit = true
@@ -213,18 +260,18 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "d":
 			if n > 0 {
-				if err := DeleteAgent(m.deps, m.deps.Config.Agents[m.cursor].Name, false); err != nil {
+				if err := DeleteAgent(m.deps, m.tab, agents[m.cursor].Name, false); err != nil {
 					m.notice = err.Error() + " (press D to delete anyway)"
 				} else {
-					m.cursor = max(min(m.cursor, len(m.deps.Config.Agents)-1), 0)
+					m.cursor = max(min(m.cursor, len(m.agents())-1), 0)
 				}
 			}
 		case "D":
 			if n > 0 {
-				if err := DeleteAgent(m.deps, m.deps.Config.Agents[m.cursor].Name, true); err != nil {
+				if err := DeleteAgent(m.deps, m.tab, agents[m.cursor].Name, true); err != nil {
 					m.notice = err.Error()
 				} else {
-					m.cursor = max(min(m.cursor, len(m.deps.Config.Agents)-1), 0)
+					m.cursor = max(min(m.cursor, len(m.agents())-1), 0)
 				}
 			}
 		case "c":
@@ -239,7 +286,7 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if n > 0 {
-				return m.enterAgent(m.deps.Config.Agents[m.cursor].Name), nil
+				return m.enterAgent(agents[m.cursor].Name), nil
 			}
 		case "n":
 			m.screen, m.form = ScreenCreate, newCreateForm()

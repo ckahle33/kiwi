@@ -79,8 +79,8 @@ func TestSessionIsSizedToTheCenterColumn(t *testing.T) {
 	if centerW >= 140 || centerW < 60 {
 		t.Fatalf("centerW = %d", centerW)
 	}
-	// rows: window height 30 minus the status bar, the box border (2), the title and hint lines (2)
-	waitFor(t, "size report", func() bool { return screenHas(panes[0], "25 "+itoa(centerW-2)) })
+	// rows: window height 30 minus the tab row, the status bar, the box border (2), the title and hint lines (2)
+	waitFor(t, "size report", func() bool { return screenHas(panes[0], "24 "+itoa(centerW-2)) })
 }
 
 func itoa(n int) string { return fmt.Sprint(n) }

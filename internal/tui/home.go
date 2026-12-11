@@ -18,11 +18,12 @@ const agentRowTop = 1
 
 // homeClick handles a left click at (x, y) inside the home screen's centre column.
 func (m Model) homeClick(x, y int) Model {
-	n := len(m.deps.Config.Agents)
+	agents := m.agents()
+	n := len(agents)
 	switch {
 	case y >= agentRowTop && y < agentRowTop+n:
 		m.cursor = y - agentRowTop
-		m = m.enterAgent(m.deps.Config.Agents[m.cursor].Name)
+		m = m.enterAgent(agents[m.cursor].Name)
 	case y == agentRowTop+n+1:
 		m.screen, m.form = ScreenCreate, newCreateForm()
 	}
@@ -38,11 +39,11 @@ func plural(n int, one string) string {
 
 func (m Model) agentLines(inner int) []string {
 	var rows []string
-	for i, a := range m.deps.Config.Agents {
-		count := m.deps.Sessions.Count(a.Name)
+	for i, a := range m.agents() {
+		count := m.deps.Sessions.Count(a.Key())
 		dot, status := "○", dimStyle.Render("no sessions")
 		if count > 0 {
-			st := m.deps.Sessions.Status(a.Name)
+			st := m.deps.Sessions.Status(a.Key())
 			dot, status = "●", plural(count, "session")+"  "+stateStyle(st).Render(st.String())
 			if st == detect.NeedsYou {
 				status = plural(count, "session") + "  " + warnStyle.Render("needs you!")

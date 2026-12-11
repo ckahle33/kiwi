@@ -118,6 +118,11 @@ func (m Model) tabCyclesFocus() bool {
 	return true
 }
 
+// sessionHasKeys reports whether a live session has the keyboard, so keys it may use go to it.
+func (m Model) sessionHasKeys() bool {
+	return m.focus == FocusCenter && m.screen == ScreenSession && m.openPane != nil && !m.openPane.Exited()
+}
+
 // centerInner is the text width inside the centre column's box.
 func (m Model) centerInner() int {
 	_, c, _ := m.layout()
@@ -170,7 +175,7 @@ func fit(l string, w int) string {
 func (m Model) renderScreen() string {
 	m = m.normalizeFocus()
 	leftW, centerW, rightW := m.layout()
-	boxH := max(m.height-1, 3)
+	boxH := max(m.height-2, 3)
 	var cols []string
 	if leftW > 0 {
 		ls, _ := m.leftSidebar(leftW - 4)
@@ -195,11 +200,19 @@ func (m Model) renderScreen() string {
 		rs, _, _ := m.rightPaneW(rightW - 4)
 		cols = append(cols, areaBox(rs, rightW, boxH, m.focus == FocusRight, true))
 	}
-	return lipgloss.JoinHorizontal(lipgloss.Top, cols...) + "\n" + m.statusBar()
+	tabs, _ := m.tabRow()
+	return tabs + "\n" + lipgloss.JoinHorizontal(lipgloss.Top, cols...) + "\n" + m.statusBar()
 }
 
 // statusBar names the area that has the keyboard and what its keys do.
 func (m Model) statusBar() string {
+	if m.askProject {
+		label := titleStyle.Render("Project folder: ")
+		if m.projectErr != "" { // before the path, which can be long enough to push it off screen
+			label = titleStyle.Render("Project folder ") + warnStyle.Render("("+m.projectErr+")") + titleStyle.Render(": ")
+		}
+		return label + m.projectText + accent.Render("█") + dimStyle.Render("  enter add · esc cancel")
+	}
 	if m.confirmQuit {
 		return warnStyle.Render(fmt.Sprintf("%s still running. Quit and stop them? (y/n)", plural(m.mgr().Total(), "running session")))
 	}
@@ -217,7 +230,7 @@ func (m Model) focusHelp() (name, hint string) {
 	}
 	switch m.screen {
 	case ScreenHome:
-		return "AGENTS", "enter open · n new agent · d delete · tab next area · q quit"
+		return "AGENTS", "enter open · n new agent · d delete · tab next area · ctrl+←/→ or [ ] project · ctrl+t add project · q quit"
 	case ScreenAgent:
 		if m.asking {
 			return "NEW SESSION", "enter start · esc cancel · tab next area"
@@ -255,11 +268,11 @@ func (m Model) leftSidebar(inner int) (lines []string, hits []sideHit) {
 	}
 	add(titleStyle.Render("Agents"), sideHit{})
 	mg := m.mgr()
-	for _, a := range m.deps.Config.Agents {
+	for _, a := range m.agents() {
 		count, dot, styledDot := 0, "○", "○"
 		if mg != nil {
-			if count = mg.Count(a.Name); count > 0 {
-				dot, styledDot = "●", stateStyle(mg.Status(a.Name)).Render("●")
+			if count = mg.Count(a.Key()); count > 0 {
+				dot, styledDot = "●", stateStyle(mg.Status(a.Key())).Render("●")
 			}
 		}
 		suffix := ""
@@ -276,7 +289,7 @@ func (m Model) leftSidebar(inner int) (lines []string, hits []sideHit) {
 		if a.Name != m.current || mg == nil || m.screen == ScreenHome {
 			continue
 		}
-		for _, p := range mg.Panes(a.Name) {
+		for _, p := range mg.Panes(a.Key()) {
 			t := "  ▸ " + clip(p.Title(), inner-4)
 			styled := t
 			if p == m.openPane {
@@ -439,6 +452,10 @@ func (m Model) createFolderIfMissing() (Model, tea.Cmd) {
 // what the row there does.
 func (m Model) click(x, y int) (Model, tea.Cmd) {
 	m = m.normalizeFocus()
+	if y == 0 {
+		return m.tabClick(x), nil
+	}
+	y-- // below the tab row, rows count from the top of the boxes
 	leftW, centerW, rightW := m.layout()
 	switch {
 	case x < leftW:
