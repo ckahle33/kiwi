@@ -39,6 +39,14 @@ type Pane struct {
 	cols      int
 }
 
+// Title is what the session was started to do; empty prompts show as "untitled".
+func (p *Pane) Title() string {
+	if p.Task == "" {
+		return "untitled"
+	}
+	return p.Task
+}
+
 func (p *Pane) Tool() session.Tool  { p.mu.Lock(); defer p.mu.Unlock(); return p.tool }
 func (p *Pane) Note() string        { p.mu.Lock(); defer p.mu.Unlock(); return p.note }
 func (p *Pane) Exited() bool        { p.mu.Lock(); defer p.mu.Unlock(); return p.exited }
@@ -93,7 +101,7 @@ func (m *Manager) NewSession(a config.Agent, task string, rows, cols int) (*Pane
 		p := &Pane{ID: fmt.Sprintf("%s/s%d", a.Name, m.next), Agent: a.Name, Task: task, rows: rows, cols: cols}
 		m.agents[a.Name] = a
 		m.mu.Unlock()
-		if err := m.start(p, t, ""); err != nil {
+		if err := m.start(p, t, task); err != nil { // the task is the first input to the tool
 			return nil, err
 		}
 		if len(skipped) > 0 {

@@ -47,6 +47,8 @@ type Model struct {
 	cursor        int    // highlighted agent on the home screen
 	sel           int    // highlighted session in the agent view
 	openPane      *Pane  // session shown full screen
+	asking        bool   // the new-session prompt is open
+	askText       string // what has been typed into it
 	notice        string // last error to show in the agent view
 	form          *createForm
 	confirmQuit   bool

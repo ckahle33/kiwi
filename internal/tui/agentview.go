@@ -70,14 +70,45 @@ func (m Model) fitOpenPane() {
 	}
 }
 
-func (m Model) newSession() Model {
+// askForSession opens the new-session prompt.
+func (m Model) askForSession() Model {
+	m.asking, m.askText, m.notice = true, "", ""
+	return m
+}
+
+// askKey edits the new-session prompt: enter starts the session, esc cancels.
+func (m Model) askKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch k.Type {
+	case tea.KeyEsc:
+		m.asking = false
+	case tea.KeyEnter:
+		task := strings.TrimSpace(m.askText)
+		m.asking = false
+		return m.newSession(task), nil
+	case tea.KeyBackspace:
+		if r := []rune(m.askText); len(r) > 0 {
+			m.askText = string(r[:len(r)-1])
+		}
+	case tea.KeySpace:
+		m.askText += " "
+	case tea.KeyRunes:
+		m.askText += strings.Join(strings.Fields(string(k.Runes)), " ") // pasted newlines become spaces
+		if len(k.Runes) > 0 && k.Runes[len(k.Runes)-1] == ' ' {
+			m.askText += " "
+		}
+	}
+	return m, nil
+}
+
+// newSession starts a session whose title is task, passed to the tool as its first input.
+func (m Model) newSession(task string) Model {
 	mg := m.mgr()
 	if mg == nil {
 		return m
 	}
 	for _, a := range m.deps.Config.Agents {
 		if a.Name == m.current {
-			if _, err := mg.NewSession(a, "", max(m.height-2, 3), max(m.width, 10)); err != nil {
+			if _, err := mg.NewSession(a, task, max(m.height-2, 3), max(m.width, 10)); err != nil {
 				m.notice = err.Error()
 			} else {
 				m.notice = ""
@@ -136,7 +167,7 @@ func (m Model) sessionRow(i int) string {
 	if i == m.sel {
 		mark = "▌"
 	}
-	return fmt.Sprintf("%s %-12s %-8s %-10s [close]", mark, p.ID, p.Tool(), state)
+	return fmt.Sprintf("%s %-10s %-30s %-7s %-10s [close]", mark, p.ID, clip(p.Title(), 30), p.Tool(), state)
 }
 
 // closeColumn is the display column where a row's [close] button starts (not the byte offset: the
@@ -145,7 +176,18 @@ func closeColumn(row string) int {
 	return lipgloss.Width(row[:strings.Index(row, "[close]")])
 }
 
+// clip shortens s to at most n columns, ending in an ellipsis when it was cut.
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
 func (m Model) agentKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.asking {
+		return m.askKey(k)
+	}
 	n := len(m.panes())
 	switch k.String() {
 	case "esc":
@@ -157,7 +199,7 @@ func (m Model) agentKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m.openSelected(), nil
 	case "n":
-		return m.newSession(), nil
+		return m.askForSession(), nil
 	case "x":
 		return m.closeSession(m.selected()), nil
 	case "s":
@@ -193,7 +235,7 @@ func (m Model) agentClick(x, y int) Model {
 			act   func(Model) Model
 		}{
 			{btnHome, func(m Model) Model { m.screen = ScreenHome; return m }},
-			{btnSession, Model.newSession},
+			{btnSession, Model.askForSession},
 		} {
 			w := lipgloss.Width(b.label)
 			if x >= start && x < start+w {
@@ -247,6 +289,12 @@ func (m Model) agentView() string {
 		lines = append(lines, "")
 		lines = append(lines, notes...)
 	}
+	if m.asking {
+		lines = append(lines, "", titleStyle.Render("What should this session work on?"),
+			cursorBar+" "+m.askText+accent.Render("█"),
+			dimStyle.Render("It becomes the session's title and the first thing claude is told. Empty starts it with no prompt. enter start · esc cancel"))
+		return strings.Join(lines, "\n")
+	}
 	lines = append(lines, "", dimStyle.Render("↑/↓ select · enter open full screen · n new · x close · s switch model · esc back"))
 	return strings.Join(lines, "\n")
 }
@@ -264,7 +312,7 @@ func (m Model) sessionView() string {
 	} else if p.Pending() {
 		foot = warnStyle.Render("Quota hit. Press esc, then y to switch to the next tool.")
 	}
-	head := titleStyle.Render(fmt.Sprintf("%s · %s · %s", p.ID, p.Tool(), state))
+	head := titleStyle.Render(fmt.Sprintf("%s · %s · %s · %s", p.Title(), p.ID, p.Tool(), state))
 	lines := p.LinesWithCursor()
 	lines = lines[:min(len(lines), max(m.height-2, 1))]
 	return head + "\n" + strings.Join(lines, "\n") + "\n" + foot

@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -120,13 +122,76 @@ func TestClickCloseOnARowClosesThatSession(t *testing.T) {
 	_ = m
 }
 
-func TestNewSessionKeyAddsAListedSession(t *testing.T) {
-	m, mgr, _ := listModel(t, map[string]string{"claude": "cat"}, 0)
+func TestNewSessionAsksForAPromptThenStartsClaudeWithIt(t *testing.T) {
+	m, mgr, _ := listModel(t, map[string]string{"claude": `printf '%s' "$1" > "$PWD/first.txt"; cat`}, 0)
 	if !strings.Contains(m.View(), "No sessions yet") {
 		t.Fatalf("empty state missing:\n%s", m.View())
 	}
 	m = key(m, runes("n"))
-	if mgr.Count("docs") != 1 || !strings.Contains(m.View(), "docs/s") {
-		t.Fatalf("count=%d\n%s", mgr.Count("docs"), m.View())
+	if mgr.Count("docs") != 0 || !strings.Contains(m.View(), "What should this session work on?") || !strings.Contains(m.View(), "█") {
+		t.Fatalf("expected a prompt, not a session yet (count=%d):\n%s", mgr.Count("docs"), m.View())
+	}
+	m = key(m, runes("write the docs"))
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if mgr.Count("docs") != 1 {
+		t.Fatalf("count = %d", mgr.Count("docs"))
+	}
+	if v := m.View(); !strings.Contains(v, "write the docs") || strings.Contains(v, "What should this session work on?") {
+		t.Fatalf("title missing or prompt still open:\n%s", v)
+	}
+	dir := m.deps.Repo // the agent's worktree in this test
+	waitFor(t, "first input reaching claude", func() bool {
+		b, _ := os.ReadFile(filepath.Join(dir, "first.txt"))
+		return string(b) == "write the docs"
+	})
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if v := m.View(); !strings.Contains(v, "write the docs · docs/s") {
+		t.Fatalf("full-screen header should lead with the title:\n%s", v)
+	}
+}
+
+func TestNewSessionPromptEscCancelsWithoutLeavingTheAgent(t *testing.T) {
+	m, mgr, _ := listModel(t, map[string]string{"claude": "cat"}, 0)
+	m = key(m, runes("n"))
+	m = key(m, runes("never mind"))
+	m = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.screen != ScreenAgent || mgr.Count("docs") != 0 || strings.Contains(m.View(), "What should this session work on?") {
+		t.Fatalf("screen=%v count=%d", m.screen, mgr.Count("docs"))
+	}
+}
+
+func TestNewSessionEmptyPromptStartsClaudeWithNoArguments(t *testing.T) {
+	m, mgr, _ := listModel(t, map[string]string{"claude": `echo args=$#; cat`}, 0)
+	m = key(m, runes("n"))
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if mgr.Count("docs") != 1 {
+		t.Fatalf("count = %d", mgr.Count("docs"))
+	}
+	waitFor(t, "no-arg start", func() bool { return screenHas(mgr.Panes("docs")[0], "args=0") })
+	if !strings.Contains(m.View(), "untitled") {
+		t.Fatalf("empty prompt should show as untitled:\n%s", m.View())
+	}
+}
+
+func TestPromptTypingDoesNotTriggerListCommands(t *testing.T) {
+	m, mgr, _ := listModel(t, map[string]string{"claude": "cat"}, 1)
+	m = key(m, runes("n"))
+	for _, r := range "xsyn j" { // all of these are list shortcuts
+		if r == ' ' {
+			m = key(m, tea.KeyMsg{Type: tea.KeySpace})
+		} else {
+			m = key(m, runes(string(r)))
+		}
+	}
+	if mgr.Count("docs") != 1 || !strings.Contains(m.View(), "xsyn j") {
+		t.Fatalf("shortcuts fired while typing (count=%d):\n%s", mgr.Count("docs"), m.View())
+	}
+}
+
+func TestClickingNewSessionOpensThePrompt(t *testing.T) {
+	m, _, _ := listModel(t, map[string]string{"claude": "cat"}, 0)
+	m = click(m, 12, 0)
+	if !strings.Contains(m.View(), "What should this session work on?") {
+		t.Fatalf("no prompt after clicking the button:\n%s", m.View())
 	}
 }
