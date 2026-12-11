@@ -10,8 +10,9 @@ import (
 
 // Event is one calendar event today.
 type Event struct {
-	Title string
-	Start time.Time
+	Title  string
+	Start  time.Time
+	AllDay bool
 }
 
 // Note is one Apple Note.
@@ -22,6 +23,9 @@ type Note struct {
 
 // ErrPermissionDenied means macOS has not granted this program access to Calendar or Notes.
 var ErrPermissionDenied = errors.New("macOS has not granted access to Calendar/Notes")
+
+// ErrCalendarDenied means macOS has not granted this program Calendar access (Privacy & Security > Calendars).
+var ErrCalendarDenied = errors.New("macOS has not granted Calendar access")
 
 // Provider reads Calendar and Notes.
 type Provider interface {

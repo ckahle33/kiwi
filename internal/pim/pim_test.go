@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -235,49 +236,6 @@ func waitUntil(t *testing.T, cond func() bool) {
 	t.Fatal("timed out")
 }
 
-func TestDoctorReportsEachSourceAndHintsOnPermission(t *testing.T) {
-	var buf strings.Builder
-	Doctor(context.Background(), fakeRunner("", errors.New(deniedText)), &buf, time.Second)
-	out := buf.String()
-	for _, want := range []string{"Calendar", "Notes", "not authorized", "Automation", "tccutil reset AppleEvents"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("doctor output missing %q:\n%s", want, out)
-		}
-	}
-	buf.Reset()
-	Doctor(context.Background(), route(map[string]func(context.Context) (string, error){
-		"notes":     text("id1\tn\t2026\t12\t1\t9\t0\n"),
-		"calendars": text("Work\n"),
-		"events":    text("2026\t12\t11\t10\t0\tStandup\n"),
-	}), &buf, time.Second)
-	for _, want := range []string{"1 note", "Work", "1 event"} {
-		if !strings.Contains(buf.String(), want) {
-			t.Errorf("doctor did not report %q:\n%s", want, buf.String())
-		}
-	}
-}
-
-func TestDoctorNeverHangsAndNamesTheStepThatDid(t *testing.T) {
-	var buf strings.Builder
-	start := time.Now()
-	Doctor(context.Background(), route(map[string]func(context.Context) (string, error){
-		"notes":     blockUntilDone,
-		"calendars": text("Work\nHolidays\n"),
-		"events": func(ctx context.Context) (string, error) { // every calendar hangs
-			return blockUntilDone(ctx)
-		},
-	}), &buf, 80*time.Millisecond)
-	if time.Since(start) > 3*time.Second {
-		t.Fatalf("doctor took %v", time.Since(start))
-	}
-	out := buf.String()
-	for _, want := range []string{"Notes", "timed out", "Work", "Holidays", "permission dialog"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("doctor output missing %q:\n%s", want, out)
-		}
-	}
-}
-
 func TestRunErrorsAlwaysSayWhatWentWrong(t *testing.T) {
 	exit := errors.New("exit status 1")
 	if got := describeRunError("  script error text \n", exit, nil); got.Error() != "script error text" {
@@ -289,5 +247,146 @@ func TestRunErrorsAlwaysSayWhatWentWrong(t *testing.T) {
 	got := describeRunError("", errors.New("signal: killed"), context.DeadlineExceeded)
 	if !strings.Contains(got.Error(), "timed out") || !strings.Contains(got.Error(), "permission dialog") {
 		t.Fatalf("timeout message = %q", got)
+	}
+}
+
+// --- EventKit helper
+
+func helperOut(stdout string, code int, stderr string) HelperRunner {
+	return func(ctx context.Context, path string, args ...string) (string, int, string, error) {
+		return stdout, code, stderr, nil
+	}
+}
+
+func fakeCompile(count *int) func(src, plist, out string) error {
+	return func(src, plist, out string) error {
+		*count++
+		return os.WriteFile(out, []byte("binary"), 0o755)
+	}
+}
+
+func TestEventKitParsesEventsSortedWithAllDay(t *testing.T) {
+	var n int
+	ek := newEventKit(t.TempDir(), fakeCompile(&n), helperOut("2026\t12\t11\t14\t30\tCreator call\t0\n2026\t12\t11\t0\t0\tChristmas Eve\t1\n", 0, ""))
+	ev, err := ek.Today(context.Background())
+	if err != nil || len(ev) != 2 {
+		t.Fatalf("ev=%v err=%v", ev, err)
+	}
+	if ev[0].Title != "Christmas Eve" || !ev[0].AllDay || ev[1].Title != "Creator call" || ev[1].AllDay || ev[1].Start.Hour() != 14 {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestEventKitExitCodesBecomeUsefulErrors(t *testing.T) {
+	var n int
+	_, err := newEventKit(t.TempDir(), fakeCompile(&n), helperOut("", 2, "NOT_AUTHORIZED: refused")).Today(context.Background())
+	if !errors.Is(err, ErrCalendarDenied) {
+		t.Fatalf("code 2: %v", err)
+	}
+	_, err = newEventKit(t.TempDir(), fakeCompile(&n), helperOut("", 3, "timed out waiting for the Calendar permission dialog")).Today(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "permission dialog") {
+		t.Fatalf("code 3: %v", err)
+	}
+	_, err = newEventKit(t.TempDir(), fakeCompile(&n), helperOut("", 1, "boom")).Today(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("other code: %v", err)
+	}
+}
+
+func TestHelperIsBuiltOnceAndRebuiltWhenTheSourceChanges(t *testing.T) {
+	dir := t.TempDir()
+	var n int
+	p1, err := EnsureHelper(dir, []byte("v1"), []byte("plist"), fakeCompile(&n))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, _ := EnsureHelper(dir, []byte("v1"), []byte("plist"), fakeCompile(&n))
+	if n != 1 || p1 != p2 {
+		t.Fatalf("builds=%d p1=%s p2=%s", n, p1, p2)
+	}
+	p3, _ := EnsureHelper(dir, []byte("v2"), []byte("plist"), fakeCompile(&n))
+	if n != 2 || p3 == p1 {
+		t.Fatalf("source change not rebuilt: builds=%d", n)
+	}
+	if _, err := os.Stat(p1); err == nil {
+		t.Fatal("old helper binary was not cleaned up")
+	}
+}
+
+func TestMissingCompilerMeansHelperUnavailableAndAppleScriptTakesOver(t *testing.T) {
+	failCompile := func(src, plist, out string) error { return fmt.Errorf("%w: swiftc not found", ErrHelperUnavailable) }
+	osaRun := route(map[string]func(context.Context) (string, error){
+		"calendars": text("Work\n"),
+		"events":    text("2026\t12\t11\t9\t0\tFallback event\n"),
+		"notes":     text(""),
+	})
+	p := newHybrid(newEventKit(t.TempDir(), failCompile, helperOut("", 0, "")), NewOSAScript(osaRun))
+	ev, err := p.Today(context.Background())
+	if err != nil || len(ev) != 1 || ev[0].Title != "Fallback event" {
+		t.Fatalf("ev=%v err=%v", ev, err)
+	}
+}
+
+func TestDeniedCalendarIsNotSilentlyRetriedViaAppleScript(t *testing.T) {
+	var n int
+	osaCalled := false
+	osaRun := func(ctx context.Context, script string) (string, error) { osaCalled = true; return "", nil }
+	p := newHybrid(newEventKit(t.TempDir(), fakeCompile(&n), helperOut("", 2, "NOT_AUTHORIZED")), NewOSAScript(osaRun))
+	if _, err := p.Today(context.Background()); !errors.Is(err, ErrCalendarDenied) || osaCalled {
+		t.Fatalf("err=%v osaCalled=%v", err, osaCalled)
+	}
+}
+
+// --- doctor
+
+type scripted struct {
+	events func(ctx context.Context) ([]Event, error)
+	notes  func(ctx context.Context) ([]Note, error)
+}
+
+func (s scripted) Today(ctx context.Context) ([]Event, error) { return s.events(ctx) }
+func (s scripted) Notes(ctx context.Context) ([]Note, error)  { return s.notes(ctx) }
+
+func TestDoctorReportsEachSource(t *testing.T) {
+	var buf strings.Builder
+	Doctor(context.Background(), scripted{
+		events: func(context.Context) ([]Event, error) { return []Event{{Title: "Standup"}}, nil },
+		notes:  func(context.Context) ([]Note, error) { return []Note{{Title: "a"}, {Title: "b"}}, nil },
+	}, &buf, time.Second)
+	for _, want := range []string{"Notes ... ok, 2 notes", "Calendar ... ok, 1 event today"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q:\n%s", want, buf.String())
+		}
+	}
+}
+
+func TestDoctorGivesTheRightFixForEachPermission(t *testing.T) {
+	var buf strings.Builder
+	Doctor(context.Background(), scripted{
+		events: func(context.Context) ([]Event, error) { return nil, ErrCalendarDenied },
+		notes:  func(context.Context) ([]Note, error) { return nil, ErrPermissionDenied },
+	}, &buf, time.Second)
+	out := buf.String()
+	for _, want := range []string{"Privacy & Security > Calendars", "Privacy & Security > Automation", "tccutil reset"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestDoctorNeverHangsAndNamesTheStepThatDid(t *testing.T) {
+	var buf strings.Builder
+	start := time.Now()
+	Doctor(context.Background(), scripted{
+		events: func(ctx context.Context) ([]Event, error) { <-ctx.Done(); return nil, ctx.Err() },
+		notes:  func(ctx context.Context) ([]Note, error) { <-ctx.Done(); return nil, ctx.Err() },
+	}, &buf, 80*time.Millisecond)
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("doctor took %v", time.Since(start))
+	}
+	for _, want := range []string{"Notes ... timed out", "Calendar ... timed out", "permission dialog"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q:\n%s", want, buf.String())
+		}
 	}
 }

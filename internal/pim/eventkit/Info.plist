@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key><string>dev.kiwi.events</string>
+	<key>CFBundleName</key><string>kiwi-events</string>
+	<key>NSCalendarsFullAccessUsageDescription</key><string>kiwi shows today's events on its home screen.</string>
+	<key>NSCalendarsUsageDescription</key><string>kiwi shows today's events on its home screen.</string>
+</dict>
+</plist>

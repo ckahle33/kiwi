@@ -73,7 +73,7 @@ type tickMsg time.Time
 
 func refreshPIM(c *pim.Cache) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second) // long enough to answer a first-run permission dialog
 		defer cancel()
 		c.Refresh(ctx)
 		return pimMsg{}

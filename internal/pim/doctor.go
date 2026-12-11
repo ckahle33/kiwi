@@ -8,13 +8,12 @@ import (
 	"time"
 )
 
-// Doctor reads Notes and then each calendar once, printing progress as it goes and giving every step its
-// own time limit, so it can never sit silent. Run it from the terminal app you use kiwi in: that app is
-// the one macOS asks for permission.
-func Doctor(ctx context.Context, run func(context.Context, string) (string, error), w io.Writer, stepTimeout time.Duration) {
-	p := newOSA(run, stepTimeout)
-	denied := false
-	step := func(label string, f func(ctx context.Context) (string, error)) {
+// Doctor reads Notes and then Calendar once, printing progress as it goes and giving each step its own
+// time limit, so it can never sit silent. Run it from the terminal app you use kiwi in: that app is the
+// one macOS asks for permission.
+func Doctor(ctx context.Context, p Provider, w io.Writer, stepTimeout time.Duration) {
+	var calendarDenied, notesDenied bool
+	step := func(label string, f func(ctx context.Context) (string, error), denied *bool) {
 		fmt.Fprintf(w, "%s ... ", label)
 		sctx, cancel := context.WithTimeout(ctx, stepTimeout)
 		defer cancel()
@@ -24,8 +23,8 @@ func Doctor(ctx context.Context, run func(context.Context, string) (string, erro
 		switch {
 		case err == nil:
 			fmt.Fprintf(w, "ok, %s (%.1fs)\n", detail, took)
-		case errors.Is(err, ErrPermissionDenied):
-			denied = true
+		case errors.Is(err, ErrPermissionDenied), errors.Is(err, ErrCalendarDenied):
+			*denied = true
 			fmt.Fprintf(w, "not authorized (macOS refused after %.1fs)\n", took)
 		case sctx.Err() != nil || errors.Is(err, context.DeadlineExceeded):
 			fmt.Fprintf(w, "timed out after %.0fs. macOS may be waiting for you to answer a permission dialog (check the screen), or this is just slow\n", took)
@@ -36,25 +35,20 @@ func Doctor(ctx context.Context, run func(context.Context, string) (string, erro
 	step("Notes", func(c context.Context) (string, error) {
 		n, err := p.Notes(c)
 		return plural(len(n), "note"), err
-	})
-	var names []string
-	step("Calendar list", func(c context.Context) (string, error) {
-		var err error
-		names, err = p.calendarNames(c)
-		return plural(len(names), "calendar"), err
-	})
-	for _, n := range names {
-		step("  "+n, func(c context.Context) (string, error) {
-			ev, err := p.eventsFor(c, n)
-			return plural(len(ev), "event") + " today", err
-		})
+	}, &notesDenied)
+	step("Calendar", func(c context.Context) (string, error) {
+		ev, err := p.Today(c)
+		return plural(len(ev), "event") + " today", err
+	}, &calendarDenied)
+	if calendarDenied {
+		fmt.Fprintln(w, "\nCalendar: open System Settings > Privacy & Security > Calendars and turn on your terminal app (Full Access).")
 	}
-	if denied {
-		fmt.Fprintln(w, `
-macOS has not allowed this terminal to control Calendar/Notes. Open System Settings > Privacy & Security >
-Automation, find your terminal app, and switch on Calendar and Notes. If your terminal is not listed
-there (you may have clicked "Don't Allow" earlier), run: tccutil reset AppleEvents
-and start kiwi again to get the prompt. That reset applies to every app, so each will ask again.`)
+	if notesDenied {
+		fmt.Fprintln(w, "\nNotes: open System Settings > Privacy & Security > Automation, find your terminal app, and switch on Notes.")
+	}
+	if calendarDenied || notesDenied {
+		fmt.Fprintln(w, `If your terminal is not listed (you may have clicked "Don't Allow" earlier), run: tccutil reset Calendar
+or tccutil reset AppleEvents (for Notes), then run kiwi doctor again to get the prompt. A reset applies to every app.`)
 	}
 }
 

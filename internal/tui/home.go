@@ -66,7 +66,11 @@ func (m Model) calendarLines() []string {
 	var out []string
 	out = append(out, titleStyle.Render("Today"))
 	for _, e := range events {
-		out = append(out, fmt.Sprintf("%s %s", e.Start.Format("15:04"), e.Title))
+		when := e.Start.Format("15:04")
+		if e.AllDay {
+			when = "all day"
+		}
+		out = append(out, fmt.Sprintf("%s %s", when, e.Title))
 	}
 	if len(events) == 0 && evErr == nil {
 		out = append(out, dimStyle.Render("nothing scheduled"))
@@ -85,6 +89,9 @@ func (m Model) sourceProblem(name string, err error) []string {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, pim.ErrCalendarDenied):
+		return []string{warnStyle.Render("Calendar: access needed."),
+			"Allow your terminal in", "System Settings > Privacy &", "Security > Calendars, or", "run kiwi doctor in a terminal."}
 	case errors.Is(err, pim.ErrPermissionDenied):
 		return []string{warnStyle.Render(name + ": access needed."),
 			"Allow your terminal in", "System Settings > Privacy &", "Security > Automation, or", "run kiwi doctor in a terminal."}

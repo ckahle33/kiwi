@@ -119,3 +119,31 @@ func TestHomeShowsTheRealErrorForEachSource(t *testing.T) {
 		}
 	}
 }
+
+type allDayProvider struct{}
+
+func (allDayProvider) Today(context.Context) ([]pim.Event, error) {
+	return []pim.Event{{Title: "Christmas Eve", AllDay: true}, {Title: "Creator call", Start: time.Date(2026, 12, 11, 14, 30, 0, 0, time.Local)}}, nil
+}
+func (allDayProvider) Notes(context.Context) ([]pim.Note, error) { return nil, nil }
+
+func TestHomeShowsAllDayEventsAsSuch(t *testing.T) {
+	v := newModel(t, allDayProvider{}).View()
+	if !strings.Contains(v, "all day Christmas Eve") || !strings.Contains(v, "14:30 Creator call") {
+		t.Fatalf("home:\n%s", v)
+	}
+}
+
+type calendarDeniedProvider struct{}
+
+func (calendarDeniedProvider) Today(context.Context) ([]pim.Event, error) { return nil, pim.ErrCalendarDenied }
+func (calendarDeniedProvider) Notes(context.Context) ([]pim.Note, error) {
+	return []pim.Note{{Title: "workbench ideas"}}, nil
+}
+
+func TestCalendarDeniedPointsAtTheCalendarsPaneAndNotesStillShow(t *testing.T) {
+	v := newModel(t, calendarDeniedProvider{}).View()
+	if !strings.Contains(v, "Calendars") || !strings.Contains(v, "workbench ideas") {
+		t.Fatalf("home:\n%s", v)
+	}
+}
