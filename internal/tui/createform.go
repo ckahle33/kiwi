@@ -2,22 +2,46 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"kiwi/internal/session"
 )
 
-var formLabels = [4]string{"Name", "Branch (blank = same as name)", "Setup commands, separated by |", "Model chain, comma separated"}
+// Form fields, in tab order. The two buttons are fields so keyboard and mouse share one focus model.
+const (
+	fieldName = iota
+	fieldBranch
+	fieldSetup
+	fieldChain
+	fieldCreate
+	fieldCancel
+	fieldCount
+)
+
+// Layout used by both rendering and mouse hit-testing.
+const (
+	formFieldTop    = 2 // row of the first field's label
+	formFieldStride = 3 // label, input, hint
+	formButtonsRow  = formFieldTop + formFieldStride*4
+)
+
+var allTools = []string{"claude", "codex", "gemini"}
+
+var nameOK = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 type createForm struct {
-	vals [4]string
-	idx  int
-	err  string
+	name, branch, setup string
+	chain               []string // selected tools, in failover order
+	chainCur            int      // highlighted tool in the chooser
+	idx                 int
+	err                 string
 }
 
-func newCreateForm() *createForm {
-	return &createForm{vals: [4]string{"", "", "", "claude,codex,gemini"}}
-}
+func newCreateForm() *createForm { return &createForm{chain: append([]string(nil), allTools...)} }
 
 func splitList(s, sep string) []string {
 	var out []string
@@ -29,6 +53,58 @@ func splitList(s, sep string) []string {
 	return out
 }
 
+func (f *createForm) text() *string {
+	switch f.idx {
+	case fieldName:
+		return &f.name
+	case fieldBranch:
+		return &f.branch
+	case fieldSetup:
+		return &f.setup
+	}
+	return nil
+}
+
+func (f *createForm) toggle(tool string) {
+	for i, t := range f.chain {
+		if t == tool {
+			f.chain = append(f.chain[:i], f.chain[i+1:]...)
+			return
+		}
+	}
+	f.chain = append(f.chain, tool)
+}
+
+func (f *createForm) validate() string {
+	switch name := strings.TrimSpace(f.name); {
+	case name == "":
+		return "Name is required."
+	case !nameOK.MatchString(name):
+		return "Use letters, digits, - and _ in the name (it becomes a folder name)."
+	case len(f.chain) == 0:
+		return "Pick at least one tool for the model order."
+	}
+	return ""
+}
+
+func (m Model) submitForm() Model {
+	f := m.form
+	if f.err = f.validate(); f.err != "" {
+		return m
+	}
+	err := CreateAgent(m.deps, NewAgent{Name: strings.TrimSpace(f.name), Branch: strings.TrimSpace(f.branch),
+		Setup: splitList(f.setup, "|"), Chain: f.chain})
+	if err != nil {
+		f.err = err.Error()
+		return m
+	}
+	m.screen, m.form = ScreenHome, nil
+	m.cursor = len(m.deps.Config.Agents) - 1
+	return m
+}
+
+func (m Model) cancelForm() Model { m.screen, m.form = ScreenHome, nil; return m }
+
 func (m Model) formKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.form == nil {
 		m.form = newCreateForm()
@@ -36,35 +112,124 @@ func (m Model) formKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	f := m.form
 	switch k.Type {
 	case tea.KeyEsc:
-		m.screen, m.form = ScreenHome, nil
+		return m.cancelForm(), nil
 	case tea.KeyTab, tea.KeyDown:
-		f.idx = (f.idx + 1) % len(f.vals)
+		f.idx = (f.idx + 1) % fieldCount
+		return m, nil
 	case tea.KeyShiftTab, tea.KeyUp:
-		f.idx = (f.idx + len(f.vals) - 1) % len(f.vals)
-	case tea.KeyBackspace:
-		if v := []rune(f.vals[f.idx]); len(v) > 0 {
-			f.vals[f.idx] = string(v[:len(v)-1])
-		}
-	case tea.KeyEnter:
-		if f.idx < len(f.vals)-1 {
+		f.idx = (f.idx + fieldCount - 1) % fieldCount
+		return m, nil
+	}
+	switch {
+	case f.text() != nil:
+		t := f.text()
+		switch k.Type {
+		case tea.KeyEnter:
 			f.idx++
-			break
+		case tea.KeyBackspace:
+			if r := []rune(*t); len(r) > 0 {
+				*t = string(r[:len(r)-1])
+			}
+		case tea.KeySpace:
+			*t += " "
+		case tea.KeyRunes:
+			*t += string(k.Runes)
 		}
-		err := CreateAgent(m.deps, NewAgent{Name: strings.TrimSpace(f.vals[0]), Branch: strings.TrimSpace(f.vals[1]),
-			Setup: splitList(f.vals[2], "|"), Chain: splitList(f.vals[3], ",")})
-		if err != nil {
-			f.err = err.Error()
-			break
+	case f.idx == fieldChain:
+		switch k.Type {
+		case tea.KeyLeft:
+			f.chainCur = max(f.chainCur-1, 0)
+		case tea.KeyRight:
+			f.chainCur = min(f.chainCur+1, len(allTools)-1)
+		case tea.KeySpace:
+			f.toggle(allTools[f.chainCur])
+		case tea.KeyEnter:
+			f.idx++
 		}
-		m.screen, m.form = ScreenHome, nil
-		m.cursor = len(m.deps.Config.Agents) - 1
-	case tea.KeyRunes, tea.KeySpace:
-		f.vals[f.idx] += string(k.Runes)
-		if k.Type == tea.KeySpace {
-			f.vals[f.idx] += " "
+	case f.idx == fieldCreate, f.idx == fieldCancel:
+		switch k.Type {
+		case tea.KeyLeft:
+			f.idx = fieldCreate
+		case tea.KeyRight:
+			f.idx = fieldCancel
+		case tea.KeyEnter, tea.KeySpace:
+			if f.idx == fieldCancel {
+				return m.cancelForm(), nil
+			}
+			return m.submitForm(), nil
 		}
 	}
 	return m, nil
+}
+
+// formClick handles a left click at (x, y).
+func (m Model) formClick(x, y int) Model {
+	if m.form == nil {
+		return m
+	}
+	f := m.form
+	if y == formButtonsRow {
+		switch {
+		case x >= 2 && x < 12:
+			f.idx = fieldCreate
+			return m.submitForm()
+		case x >= 14 && x < 24:
+			return m.cancelForm()
+		}
+		return m
+	}
+	for i := 0; i < fieldChain+1; i++ {
+		top := formFieldTop + formFieldStride*i
+		if y >= top && y < top+formFieldStride {
+			f.idx = i
+			return m
+		}
+	}
+	return m
+}
+
+var (
+	accent    = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Bold(true)
+	reverse   = lipgloss.NewStyle().Reverse(true)
+	cursorBar = accent.Render("▌")
+)
+
+func (f *createForm) input(field int, value, placeholder string) string {
+	if f.idx != field {
+		if value == "" {
+			return "  " + dimStyle.Render(placeholder)
+		}
+		return "  " + value
+	}
+	if value == "" {
+		return cursorBar + " " + accent.Render("█") + dimStyle.Render(placeholder)
+	}
+	return cursorBar + " " + value + accent.Render("█")
+}
+
+func (f *createForm) chainRow() string {
+	var parts []string
+	for i, t := range allTools {
+		box := "[ ]"
+		for pos, c := range f.chain {
+			if c == t {
+				box = fmt.Sprintf("[%d]", pos+1)
+			}
+		}
+		label := box + " " + t
+		if !available(session.Tool(t)) {
+			label += dimStyle.Render(" (not installed)")
+		}
+		if f.idx == fieldChain && f.chainCur == i {
+			label = reverse.Render(label)
+		}
+		parts = append(parts, label)
+	}
+	lead := "  "
+	if f.idx == fieldChain {
+		lead = cursorBar + " "
+	}
+	return lead + strings.Join(parts, "   ")
 }
 
 func (m Model) createView() string {
@@ -72,18 +237,28 @@ func (m Model) createView() string {
 	if f == nil {
 		f = newCreateForm()
 	}
-	var b strings.Builder
-	b.WriteString(titleStyle.Render("New agent") + "\n\n")
-	for i, l := range formLabels {
-		cur := " "
-		if i == f.idx {
-			cur = ">"
+	label := func(field int, s string) string {
+		if f.idx == field {
+			return "  " + accent.Render(s)
 		}
-		fmt.Fprintf(&b, "%s %s\n  %s\n\n", cur, dimStyle.Render(l), f.vals[i])
+		return "  " + titleStyle.Render(s)
 	}
+	hint := func(s string) string { return "  " + dimStyle.Render(s) }
+	btn := func(field int, s string) string {
+		if f.idx == field {
+			return reverse.Render(s)
+		}
+		return s
+	}
+	lines := []string{titleStyle.Render("  New agent"), "",
+		label(fieldName, "Name"), f.input(fieldName, f.name, "e.g. docs"), hint("Becomes the worktree folder name."),
+		label(fieldBranch, "Branch"), f.input(fieldBranch, f.branch, "same as name"), hint("Created from the current HEAD if it does not exist yet."),
+		label(fieldSetup, "Setup commands"), f.input(fieldSetup, f.setup, "e.g. npm install | cp ../.dev.vars ."), hint("Run once in the new worktree. Separate commands with |"),
+		label(fieldChain, "Model order"), f.chainRow(), hint("←/→ choose · space toggles · the order you pick is the failover order"),
+		"  " + btn(fieldCreate, "[ Create ]") + "  " + btn(fieldCancel, "[ Cancel ]"), ""}
 	if f.err != "" {
-		b.WriteString(warnStyle.Render(f.err) + "\n\n")
+		lines = append(lines, "  "+warnStyle.Render(f.err), "")
 	}
-	b.WriteString(dimStyle.Render("tab next field · enter on the last field creates · esc cancels"))
-	return b.String()
+	lines = append(lines, "  "+dimStyle.Render("tab / shift+tab move · enter next · esc cancel · click works too"))
+	return strings.Join(lines, "\n")
 }

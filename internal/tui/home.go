@@ -52,11 +52,13 @@ func (m Model) agentLines() []string {
 				status = plural(count, "session") + "  " + warnStyle.Render("needs you!")
 			}
 		}
-		cur := " "
+		row := fmt.Sprintf("%s %-10s %s", dot, a.Name, status)
 		if i == m.cursor {
-			cur = ">"
+			row = cursorBar + reverse.Render(row)
+		} else {
+			row = " " + row
 		}
-		rows = append(rows, fmt.Sprintf("%s%s %-10s %s", cur, dot, a.Name, status))
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -94,6 +96,8 @@ func (m Model) View() string {
 	switch m.screen {
 	case ScreenAgent:
 		return m.agentView()
+	case ScreenSession:
+		return m.sessionView()
 	case ScreenCreate:
 		return m.createView()
 	}

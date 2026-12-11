@@ -101,7 +101,7 @@ func TestKeysForwardedToFocusedPane(t *testing.T) {
 	cfg := &config.Config{Agents: []config.Agent{a}}
 	p, _ := mgr.NewSession(a, "", 20, 80)
 	m := New(Deps{Config: cfg, Sessions: mgr}).(Model)
-	m.screen, m.current = ScreenAgent, "docs"
+	m.screen, m.current, m.openPane = ScreenSession, "docs", p
 	for _, k := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("hi")}, {Type: tea.KeyEnter}} {
 		next, _ := m.Update(k)
 		m = next.(Model)
@@ -114,14 +114,16 @@ func TestResizeReflowsPanesWithoutPanicAtTinySizes(t *testing.T) {
 	mgr := NewManager()
 	defer mgr.StopAll()
 	a := agentFor(gitRepo(t), "claude")
-	mgr.NewSession(a, "", 20, 80)
+	p, _ := mgr.NewSession(a, "", 20, 80)
 	mgr.NewSession(a, "", 20, 80)
 	m := New(Deps{Config: &config.Config{Agents: []config.Agent{a}}, Sessions: mgr}).(Model)
-	m.screen, m.current = ScreenAgent, "docs"
-	for _, sz := range [][2]int{{10, 4}, {1, 1}, {0, 0}, {500, 200}, {80, 24}} {
-		next, _ := m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
-		m = next.(Model)
-		_ = m.View()
+	for _, screen := range []Screen{ScreenAgent, ScreenSession} {
+		m.screen, m.current, m.openPane = screen, "docs", p
+		for _, sz := range [][2]int{{10, 4}, {1, 1}, {0, 0}, {500, 200}, {80, 24}} {
+			next, _ := m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+			m = next.(Model)
+			_ = m.View()
+		}
 	}
 }
 

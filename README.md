@@ -7,7 +7,9 @@ go build -o kiwi ./cmd/kiwi && ./kiwi --repo ~/src/workbench.pub
 ```
 
 - Home: your agents with a status each (working, idle, needs you), Today, Notes. Click an agent (or arrows + enter) to open it. `n` creates an agent, `d` deletes one, `q` quits.
-- Agent view: its sessions side by side. `ctrl+n` or `[+ Session]` starts one, `ctrl+t` moves focus, `ctrl+]` or `[← Home]` goes home. Everything else, including Esc, goes to the focused session.
+- Agent view: a list of that agent's sessions. `enter` (or a click) opens one full screen, `n` starts another, `x` (or `[close]`) closes one, `s` switches its model, `esc` goes back.
+- Full-screen session: everything you type goes to the session. `esc` returns to the list; `ctrl+e` sends a real Esc to the session.
+- New agent form: name, branch, setup commands, and the model order (pick tools in the order you want them used on quota failover). Tab or click between fields.
 - Each agent has a model chain, for example `claude,codex,gemini`. When a session hits a quota limit kiwi asks once (`ctrl+y`), then switches that agent's sessions to the next installed tool in the same worktree, with a prompt built from the git status, diff and the end of the old output.
 - First run: macOS will ask whether your terminal may control Calendar and Notes. If you decline, the home screen still works and says how to allow it (System Settings > Privacy & Security > Automation).
 

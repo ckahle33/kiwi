@@ -16,9 +16,10 @@ import (
 type Screen int
 
 const (
-	ScreenHome Screen = iota
-	ScreenAgent
-	ScreenCreate // the form itself arrives in a later task
+	ScreenHome    Screen = iota
+	ScreenAgent          // list of one agent's sessions
+	ScreenSession        // one session, full screen
+	ScreenCreate         // the form itself arrives in a later task
 )
 
 // SessionManager is what the UI needs to know about running sessions.
@@ -44,7 +45,8 @@ type Model struct {
 	screen        Screen
 	current       string // agent shown in ScreenAgent
 	cursor        int    // highlighted agent on the home screen
-	focus         int    // focused pane in the agent view
+	sel           int    // highlighted session in the agent view
+	openPane      *Pane  // session shown full screen
 	notice        string // last error to show in the agent view
 	form          *createForm
 	confirmQuit   bool
@@ -97,7 +99,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.layout()
+		m.fitOpenPane()
 	case pollMsg:
 		if mg := m.mgr(); mg != nil {
 			return m, pollCmd(mg)
@@ -113,6 +115,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.homeClick(msg.Y), nil
 			case ScreenAgent:
 				return m.agentClick(msg.X, msg.Y), nil
+			case ScreenCreate:
+				return m.formClick(msg.X, msg.Y), nil
 			}
 		}
 	case tea.KeyMsg:
@@ -175,6 +179,8 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case ScreenAgent:
 		return m.agentKey(k)
+	case ScreenSession:
+		return m.sessionKey(k)
 	case ScreenCreate:
 		return m.formKey(k)
 	default:

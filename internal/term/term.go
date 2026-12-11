@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
 )
 
@@ -43,6 +44,27 @@ func (t *Term) Lines() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.rows(t.e.Render())
+}
+
+// LinesWithCursor is Lines with the cursor cell drawn in reverse video, unless the program hid the cursor.
+func (t *Term) LinesWithCursor() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	pos := t.e.CursorPosition()
+	cell := t.e.CellAt(pos.X, pos.Y)
+	if t.e.CursorHidden() || cell == nil {
+		return t.rows(t.e.Render())
+	}
+	orig := cell.Clone()
+	c := cell.Clone()
+	if c.Content == "" {
+		c.Content = " "
+	}
+	c.Style.Attrs |= uv.AttrReverse
+	t.e.SetCell(pos.X, pos.Y, c)
+	out := t.rows(t.e.Render())
+	t.e.SetCell(pos.X, pos.Y, orig)
+	return out
 }
 
 // PlainLines returns the screen as unstyled text, one per row.

@@ -38,12 +38,18 @@ type Pane struct {
 	cols      int
 }
 
-func (p *Pane) Tool() session.Tool   { p.mu.Lock(); defer p.mu.Unlock(); return p.tool }
-func (p *Pane) Note() string         { p.mu.Lock(); defer p.mu.Unlock(); return p.note }
-func (p *Pane) Exited() bool         { p.mu.Lock(); defer p.mu.Unlock(); return p.exited }
-func (p *Pane) Pending() bool        { p.mu.Lock(); defer p.mu.Unlock(); return p.pending }
-func (p *Pane) State() detect.State  { p.mu.Lock(); defer p.mu.Unlock(); return p.state }
-func (p *Pane) Lines() []string      { p.mu.Lock(); t := p.term; p.mu.Unlock(); return t.Lines() }
+func (p *Pane) Tool() session.Tool  { p.mu.Lock(); defer p.mu.Unlock(); return p.tool }
+func (p *Pane) Note() string        { p.mu.Lock(); defer p.mu.Unlock(); return p.note }
+func (p *Pane) Exited() bool        { p.mu.Lock(); defer p.mu.Unlock(); return p.exited }
+func (p *Pane) Pending() bool       { p.mu.Lock(); defer p.mu.Unlock(); return p.pending }
+func (p *Pane) State() detect.State { p.mu.Lock(); defer p.mu.Unlock(); return p.state }
+func (p *Pane) Lines() []string     { p.mu.Lock(); t := p.term; p.mu.Unlock(); return t.Lines() }
+func (p *Pane) LinesWithCursor() []string {
+	p.mu.Lock()
+	t := p.term
+	p.mu.Unlock()
+	return t.LinesWithCursor()
+}
 func (p *Pane) PlainLines() []string { p.mu.Lock(); t := p.term; p.mu.Unlock(); return t.PlainLines() }
 
 // Manager owns every session. It satisfies SessionManager.
@@ -310,17 +316,32 @@ func (m *Manager) Write(p *Pane, b []byte) {
 	_ = s.Write(b)
 }
 
-// Resize sets every pane of an agent to the same size, clamped to a usable minimum.
-func (m *Manager) Resize(agent string, rows, cols int) {
+// ResizePane sets one pane's size, clamped to a usable minimum.
+func (m *Manager) ResizePane(p *Pane, rows, cols int) {
 	rows, cols = max(rows, 3), max(cols, 10)
-	for _, p := range m.Panes(agent) {
-		p.mu.Lock()
-		p.rows, p.cols = rows, cols
-		p.term.Resize(rows, cols)
-		s := p.sess
-		p.mu.Unlock()
-		_ = s.Resize(uint16(rows), uint16(cols))
+	p.mu.Lock()
+	p.rows, p.cols = rows, cols
+	p.term.Resize(rows, cols)
+	s := p.sess
+	p.mu.Unlock()
+	_ = s.Resize(uint16(rows), uint16(cols))
+}
+
+// Close stops a session and removes it from its agent's list.
+func (m *Manager) Close(p *Pane) {
+	m.mu.Lock()
+	ps := m.panes[p.Agent]
+	for i, q := range ps {
+		if q == p {
+			m.panes[p.Agent] = append(append([]*Pane(nil), ps[:i]...), ps[i+1:]...)
+			break
+		}
 	}
+	m.mu.Unlock()
+	p.mu.Lock()
+	s := p.sess
+	p.mu.Unlock()
+	s.Stop()
 }
 
 // StopAll kills every session.

@@ -85,3 +85,27 @@ func TestGeminiFixtureRendersTrustDialog(t *testing.T) {
 		t.Fatalf("screen:\n%s", all)
 	}
 }
+
+func TestCursorCellIsReversedAndScreenUnchanged(t *testing.T) {
+	tm := New(3, 20)
+	tm.Write([]byte("abc"))
+	before := tm.Lines()[0]
+	withCursor := tm.LinesWithCursor()[0]
+	if !strings.Contains(withCursor, "\x1b[7m") {
+		t.Fatalf("no reverse-video cursor in %q", withCursor)
+	}
+	if got := tm.Lines()[0]; got != before {
+		t.Fatalf("drawing the cursor changed the screen: %q vs %q", got, before)
+	}
+	if strings.Contains(before, "\x1b[7m") {
+		t.Fatalf("plain Lines() contains a cursor: %q", before)
+	}
+}
+
+func TestHiddenCursorIsNotDrawn(t *testing.T) {
+	tm := New(3, 20)
+	tm.Write([]byte("abc\x1b[?25l"))
+	if strings.Contains(tm.LinesWithCursor()[0], "\x1b[7m") {
+		t.Fatal("cursor drawn although the program hid it")
+	}
+}

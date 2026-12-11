@@ -10,9 +10,10 @@ import (
 
 const (
 	btnHome    = "[← Home]"
-	btnSession = "[+ Session]"
-	btnSwitch  = "[Switch model]"
+	btnSession = "[+ New session]"
 	btnGap     = 2
+
+	sessionRowTop = 2 // first session row in the agent view
 )
 
 // keyBytes translates a key press into the bytes a terminal program expects.
@@ -55,14 +56,18 @@ func (m Model) mgr() *Manager {
 	return mg
 }
 
-// layout resizes the current agent's panes to fit the window.
-func (m Model) layout() {
-	mg := m.mgr()
-	if mg == nil || m.current == "" {
-		return
+func (m Model) panes() []*Pane {
+	if mg := m.mgr(); mg != nil {
+		return mg.Panes(m.current)
 	}
-	n := max(len(mg.Panes(m.current)), 1)
-	mg.Resize(m.current, m.height-8, (m.width-2*n)/n)
+	return nil
+}
+
+// fitOpenPane resizes the open session to fill the window (minus a header and a footer line).
+func (m Model) fitOpenPane() {
+	if mg := m.mgr(); mg != nil && m.openPane != nil {
+		mg.ResizePane(m.openPane, m.height-2, m.width)
+	}
 }
 
 func (m Model) newSession() Model {
@@ -72,29 +77,43 @@ func (m Model) newSession() Model {
 	}
 	for _, a := range m.deps.Config.Agents {
 		if a.Name == m.current {
-			if _, err := mg.NewSession(a, "", max(m.height-8, 3), max(m.width/2-2, 10)); err != nil {
+			if _, err := mg.NewSession(a, "", max(m.height-2, 3), max(m.width, 10)); err != nil {
 				m.notice = err.Error()
+			} else {
+				m.notice = ""
+				m.sel = len(mg.Panes(a.Name)) - 1
 			}
 		}
 	}
-	m.layout()
 	return m
 }
 
-func (m Model) focusedPane() *Pane {
-	mg := m.mgr()
-	if mg == nil {
-		return nil
-	}
-	ps := mg.Panes(m.current)
+func (m Model) selected() *Pane {
+	ps := m.panes()
 	if len(ps) == 0 {
 		return nil
 	}
-	return ps[m.focus%len(ps)]
+	return ps[min(max(m.sel, 0), len(ps)-1)]
 }
 
-func (m Model) switchFocused() Model {
-	if p := m.focusedPane(); p != nil {
+func (m Model) openSelected() Model {
+	if p := m.selected(); p != nil {
+		m.screen, m.openPane = ScreenSession, p
+		m.fitOpenPane()
+	}
+	return m
+}
+
+func (m Model) closeSession(p *Pane) Model {
+	if mg := m.mgr(); mg != nil && p != nil {
+		mg.Close(p)
+		m.sel = max(min(m.sel, len(mg.Panes(m.current))-1), 0)
+	}
+	return m
+}
+
+func (m Model) switchSelected() Model {
+	if p := m.selected(); p != nil {
 		if err := m.mgr().Switch(p); err != nil {
 			m.notice = err.Error()
 		}
@@ -102,111 +121,151 @@ func (m Model) switchFocused() Model {
 	return m
 }
 
+// sessionRow is the plain text of list row i; the close button's column is found in it for hit-testing.
+func (m Model) sessionRow(i int) string {
+	ps := m.panes()
+	if i < 0 || i >= len(ps) {
+		return ""
+	}
+	p := ps[i]
+	state := p.State().String()
+	if p.Exited() {
+		state = "exited"
+	}
+	mark := " "
+	if i == m.sel {
+		mark = "▌"
+	}
+	return fmt.Sprintf("%s %-12s %-8s %-10s [close]", mark, p.ID, p.Tool(), state)
+}
+
+// closeColumn is the display column where a row's [close] button starts (not the byte offset: the
+// selected-row marker is a multi-byte character).
+func closeColumn(row string) int {
+	return lipgloss.Width(row[:strings.Index(row, "[close]")])
+}
+
 func (m Model) agentKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
-	mg := m.mgr()
-	p := m.focusedPane()
+	n := len(m.panes())
 	switch k.String() {
-	case "ctrl+]":
+	case "esc":
 		m.screen = ScreenHome
-		return m, nil
-	case "ctrl+n":
+	case "up", "k":
+		m.sel = max(m.sel-1, 0)
+	case "down", "j":
+		m.sel = min(m.sel+1, max(n-1, 0))
+	case "enter":
+		return m.openSelected(), nil
+	case "n":
 		return m.newSession(), nil
-	case "ctrl+t":
-		m.focus++
-		return m, nil
-	case "ctrl+y":
-		if mg != nil {
+	case "x":
+		return m.closeSession(m.selected()), nil
+	case "s":
+		return m.switchSelected(), nil
+	case "y", "ctrl+y":
+		if mg := m.mgr(); mg != nil {
 			mg.Confirm(m.current)
 		}
-		return m, nil
-	case "esc":
-		if p == nil {
-			m.screen = ScreenHome
-			return m, nil
-		}
 	}
-	if p != nil {
-		if b := keyBytes(k); len(b) > 0 {
-			mg.Write(p, b)
+	return m, nil
+}
+
+func (m Model) sessionKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch k.String() {
+	case "esc":
+		m.screen, m.openPane = ScreenAgent, nil
+	case "ctrl+e": // a literal Esc for the session, since plain Esc leaves the screen
+		m.mgr().Write(m.openPane, []byte{0x1b})
+	default:
+		if b := keyBytes(k); len(b) > 0 && m.openPane != nil {
+			m.mgr().Write(m.openPane, b)
 		}
 	}
 	return m, nil
 }
 
 func (m Model) agentClick(x, y int) Model {
-	if y != 0 {
-		if mg := m.mgr(); mg != nil {
-			// clicking a pane focuses it
-			n := max(len(mg.Panes(m.current)), 1)
-			m.focus = min(x*n/max(m.width, 1), n-1)
+	switch {
+	case y == 0:
+		start := 0
+		for _, b := range []struct {
+			label string
+			act   func(Model) Model
+		}{
+			{btnHome, func(m Model) Model { m.screen = ScreenHome; return m }},
+			{btnSession, Model.newSession},
+		} {
+			w := lipgloss.Width(b.label)
+			if x >= start && x < start+w {
+				return b.act(m)
+			}
+			start += w + btnGap
 		}
-		return m
-	}
-	start := 0
-	for _, b := range []struct {
-		label string
-		act   func(Model) Model
-	}{
-		{btnHome, func(m Model) Model { m.screen = ScreenHome; return m }},
-		{btnSession, Model.newSession},
-		{btnSwitch, Model.switchFocused},
-	} {
-		w := lipgloss.Width(b.label)
-		if x >= start && x < start+w {
-			return b.act(m)
+	case y >= sessionRowTop && y < sessionRowTop+len(m.panes()):
+		i := y - sessionRowTop
+		m.sel = i
+		if row := m.sessionRow(i); strings.Contains(row, "[close]") && x >= closeColumn(row) {
+			return m.closeSession(m.panes()[i])
 		}
-		start += w + btnGap
+		return m.openSelected()
 	}
 	return m
 }
 
 func (m Model) agentView() string {
 	gap := strings.Repeat(" ", btnGap)
-	head := btnHome + gap + btnSession + gap + btnSwitch + gap + titleStyle.Render(m.current)
+	head := btnHome + gap + btnSession + gap + titleStyle.Render(m.current)
 	mg := m.mgr()
 	if mg == nil {
 		return head + "\n\n(no session manager)"
 	}
 	panes := mg.Panes(m.current)
-	var body string
+	lines := []string{head, ""}
 	if len(panes) == 0 {
-		body = "\n  No sessions yet. Click [+ Session] or press ctrl+n to start one.\n"
-	} else {
-		n := len(panes)
-		w := max((m.width-2*n)/n, 10)
-		h := max(m.height-8, 3)
-		var boxes []string
-		var notes []string
-		for i, p := range panes {
-			lines := p.Lines()
-			lines = lines[:min(len(lines), h)]
-			style := boxStyle.Padding(0).BorderForeground(lipgloss.Color("240"))
-			if i == m.focus%n {
-				style = style.BorderForeground(lipgloss.Color("39"))
-			}
-			state := p.State().String()
-			if p.Exited() {
-				state = "exited"
-			}
-			title := fmt.Sprintf("%s · %s · %s", p.ID, p.Tool(), state)
-			boxes = append(boxes, style.Width(w).MaxWidth(w+2).Render(titleStyle.Render(title)+"\n"+strings.Join(lines, "\n")))
-			if p.Pending() {
-				notes = append(notes, warnStyle.Render(fmt.Sprintf("%s hit its quota. Press ctrl+y to switch to the next tool.", p.ID)))
-			} else if p.Note() != "" {
-				notes = append(notes, dimStyle.Render(p.ID+": "+p.Note()))
-			}
+		lines = append(lines, "  No sessions yet. Press n or click [+ New session] to start one.")
+	}
+	var notes []string
+	for i, p := range panes {
+		row := m.sessionRow(i)
+		if i == m.sel {
+			row = reverse.Render(row)
 		}
-		for _, o := range mg.Overlaps(m.current) {
-			notes = append(notes, warnStyle.Render(fmt.Sprintf("overlap: %s was changed while %s were both working", o.File, strings.Join(o.Sessions, " and "))))
+		lines = append(lines, row)
+		if p.Pending() {
+			notes = append(notes, warnStyle.Render(fmt.Sprintf("%s hit its quota. Press y to switch to the next tool (and do it automatically from now on).", p.ID)))
+		} else if p.Note() != "" {
+			notes = append(notes, dimStyle.Render(p.ID+": "+p.Note()))
 		}
-		body = lipgloss.JoinHorizontal(lipgloss.Top, boxes...)
-		if len(notes) > 0 {
-			body += "\n" + strings.Join(notes, "\n")
-		}
+	}
+	for _, o := range mg.Overlaps(m.current) {
+		notes = append(notes, warnStyle.Render(fmt.Sprintf("overlap: %s was changed while %s were both working", o.File, strings.Join(o.Sessions, " and "))))
 	}
 	if m.notice != "" {
-		body += "\n" + warnStyle.Render(m.notice)
+		notes = append(notes, warnStyle.Render(m.notice))
 	}
-	hint := dimStyle.Render("ctrl+] home · ctrl+n new session · ctrl+t next pane · ctrl+y approve switch")
-	return head + "\n" + body + "\n" + hint
+	if len(notes) > 0 {
+		lines = append(lines, "")
+		lines = append(lines, notes...)
+	}
+	lines = append(lines, "", dimStyle.Render("↑/↓ select · enter open full screen · n new · x close · s switch model · esc back"))
+	return strings.Join(lines, "\n")
+}
+
+func (m Model) sessionView() string {
+	p := m.openPane
+	if p == nil {
+		return "no session open"
+	}
+	state := p.State().String()
+	foot := dimStyle.Render("esc back to the list · ctrl+e sends Esc to the session")
+	if p.Exited() {
+		state = "exited"
+		foot = warnStyle.Render("This session has ended. Press esc, then x to close it.")
+	} else if p.Pending() {
+		foot = warnStyle.Render("Quota hit. Press esc, then y to switch to the next tool.")
+	}
+	head := titleStyle.Render(fmt.Sprintf("%s · %s · %s", p.ID, p.Tool(), state))
+	lines := p.LinesWithCursor()
+	lines = lines[:min(len(lines), max(m.height-2, 1))]
+	return head + "\n" + strings.Join(lines, "\n") + "\n" + foot
 }

@@ -51,7 +51,7 @@ func TestCreateAgentBranchInUseShowsError(t *testing.T) {
 	}
 	// and the form shows it
 	m := New(d).(Model)
-	m.screen, m.form = ScreenCreate, &createForm{vals: [4]string{"main-agent", "main", "", "claude"}, idx: 3}
+	m.screen, m.form = ScreenCreate, &createForm{name: "main-agent", branch: "main", chain: []string{"claude"}, idx: fieldCreate}
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if v := next.(Model).View(); !strings.Contains(v, "already checked out") {
 		t.Fatalf("form did not show the error:\n%s", v)
@@ -102,5 +102,98 @@ func TestQuitWithRunningSessionsAsksFirst(t *testing.T) {
 	}
 	if d.Sessions.(*Manager).Count("docs") != 0 {
 		t.Fatal("sessions not stopped on quit")
+	}
+}
+
+func formModel(t *testing.T) (Model, Deps) {
+	t.Helper()
+	d := lifecycleDeps(t)
+	m := New(d).(Model)
+	next, _ := m.Update(runes("n"))
+	return next.(Model), d
+}
+
+func TestFormShowsCursorAndPlaceholders(t *testing.T) {
+	m, _ := formModel(t)
+	v := m.View()
+	for _, want := range []string{"█", "same as name", "Name", "Branch", "Setup", "Model order", "[ Create ]", "[ Cancel ]"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("form missing %q:\n%s", want, v)
+		}
+	}
+}
+
+func TestFormTypingAndTabMovesBetweenFields(t *testing.T) {
+	m, _ := formModel(t)
+	m = key(m, runes("docs"))
+	m = key(m, tea.KeyMsg{Type: tea.KeyTab})
+	m = key(m, runes("docs-work"))
+	m = key(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.form.name != "docs" || m.form.branch != "docs-wor" || m.form.idx != fieldBranch {
+		t.Fatalf("form = %+v", m.form)
+	}
+}
+
+func TestFormRequiresAName(t *testing.T) {
+	m, d := formModel(t)
+	m.form.idx = fieldCreate
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !strings.Contains(m.View(), "Name is required") || len(d.Config.Agents) != 0 {
+		t.Fatalf("view:\n%s\nagents=%v", m.View(), d.Config.Agents)
+	}
+}
+
+func TestFormRejectsANameWithSpaces(t *testing.T) {
+	m, d := formModel(t)
+	m = key(m, runes("my docs"))
+	m.form.idx = fieldCreate
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !strings.Contains(m.View(), "letters, digits") || len(d.Config.Agents) != 0 {
+		t.Fatalf("view:\n%s", m.View())
+	}
+}
+
+func TestFormChainOrderFollowsSelectionOrder(t *testing.T) {
+	m, d := formModel(t)
+	m = key(m, runes("docs"))
+	m.form.idx = fieldChain
+	// the default selection is claude, codex, gemini; clear it, then pick gemini first and claude second
+	m.form.chain = nil
+	for _, k := range []tea.KeyMsg{{Type: tea.KeyRight}, {Type: tea.KeyRight}, {Type: tea.KeySpace}, {Type: tea.KeyLeft}, {Type: tea.KeyLeft}, {Type: tea.KeySpace}} {
+		m = key(m, k)
+	}
+	if got := strings.Join(m.form.chain, ","); got != "gemini,claude" {
+		t.Fatalf("chain = %s", got)
+	}
+	m.form.idx = fieldCreate
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if len(d.Config.Agents) != 1 || strings.Join(d.Config.Agents[0].Chain, ",") != "gemini,claude" {
+		t.Fatalf("agents = %+v\nview:\n%s", d.Config.Agents, m.View())
+	}
+	if m.screen != ScreenHome {
+		t.Fatalf("screen = %v", m.screen)
+	}
+}
+
+func TestFormRequiresAtLeastOneTool(t *testing.T) {
+	m, d := formModel(t)
+	m = key(m, runes("docs"))
+	m.form.chain = nil
+	m.form.idx = fieldCreate
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !strings.Contains(m.View(), "at least one tool") || len(d.Config.Agents) != 0 {
+		t.Fatalf("view:\n%s", m.View())
+	}
+}
+
+func TestFormMouseFocusesFieldAndCancelReturnsHome(t *testing.T) {
+	m, _ := formModel(t)
+	m = click(m, 5, formFieldTop+formFieldStride*fieldBranch+1)
+	if m.form.idx != fieldBranch {
+		t.Fatalf("idx = %d", m.form.idx)
+	}
+	m = click(m, 14, formButtonsRow)
+	if m.screen != ScreenHome || m.form != nil {
+		t.Fatalf("screen=%v form=%v", m.screen, m.form)
 	}
 }
