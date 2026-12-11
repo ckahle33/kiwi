@@ -28,7 +28,7 @@ func (m Model) homeClick(y int) Model {
 		m.cursor = y - agentRowTop
 		m.screen, m.current = ScreenAgent, m.deps.Config.Agents[m.cursor].Name
 	case y == agentRowTop+n+1:
-		m.screen = ScreenCreate
+		m.screen, m.form = ScreenCreate, newCreateForm()
 	}
 	return m
 }
@@ -62,6 +62,9 @@ func (m Model) agentLines() []string {
 }
 
 func (m Model) calendarLines() []string {
+	if m.deps.PIM == nil {
+		return []string{dimStyle.Render("Calendar and Notes are not connected.")}
+	}
 	events, notes, err := m.deps.PIM.Snapshot()
 	var out []string
 	out = append(out, titleStyle.Render("Today"))
@@ -92,7 +95,7 @@ func (m Model) View() string {
 	case ScreenAgent:
 		return m.agentView()
 	case ScreenCreate:
-		return "New agent\n\n(esc to go back)"
+		return m.createView()
 	}
 	left := []string{titleStyle.Render("Agents")}
 	left = append(left, m.agentLines()...)
@@ -100,6 +103,13 @@ func (m Model) View() string {
 	leftW := m.width * 55 / 100
 	l := boxStyle.Width(leftW - 4).Render(strings.Join(left, "\n"))
 	r := boxStyle.Width(m.width - leftW - 4).Render(strings.Join(m.calendarLines(), "\n"))
-	hint := dimStyle.Render("click an agent or ↑/↓ + enter to open · n new agent · q quit")
-	return lipgloss.JoinHorizontal(lipgloss.Top, l, r) + "\n" + hint
+	hint := dimStyle.Render("click an agent or ↑/↓ + enter to open · n new · d delete · q quit")
+	out := lipgloss.JoinHorizontal(lipgloss.Top, l, r) + "\n" + hint
+	if m.notice != "" {
+		out += "\n" + warnStyle.Render(m.notice)
+	}
+	if m.confirmQuit {
+		out += "\n" + warnStyle.Render(fmt.Sprintf("%s still running. Quit and stop them? (y/n)", plural(m.mgr().Total(), "running session")))
+	}
+	return out
 }

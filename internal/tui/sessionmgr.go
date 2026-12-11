@@ -153,6 +153,17 @@ func (m *Manager) Status(agent string) detect.State {
 	return worst
 }
 
+// Total is the number of running sessions across all agents.
+func (m *Manager) Total() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, ps := range m.panes {
+		n += len(ps)
+	}
+	return n
+}
+
 // Panes lists an agent's sessions.
 func (m *Manager) Panes(agent string) []*Pane {
 	m.mu.Lock()

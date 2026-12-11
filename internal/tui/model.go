@@ -30,10 +30,12 @@ type SessionManager interface {
 
 // Deps are the model's collaborators.
 type Deps struct {
-	Config     *config.Config
-	ConfigPath string
-	PIM        *pim.Cache
-	Sessions   SessionManager
+	Config       *config.Config
+	ConfigPath   string
+	PIM          *pim.Cache
+	Repo         string // repository the agents' worktrees come from
+	WorktreeRoot string // directory that holds the worktrees
+	Sessions     SessionManager
 }
 
 // Model is the root Bubble Tea model.
@@ -44,6 +46,8 @@ type Model struct {
 	cursor        int    // highlighted agent on the home screen
 	focus         int    // focused pane in the agent view
 	notice        string // last error to show in the agent view
+	form          *createForm
+	confirmQuit   bool
 	width, height int
 }
 
@@ -121,9 +125,39 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch m.screen {
 	case ScreenHome:
 		n := len(m.deps.Config.Agents)
+		if m.confirmQuit {
+			if k.String() == "y" {
+				if mg := m.mgr(); mg != nil {
+					mg.StopAll()
+				}
+				return m, tea.Quit
+			}
+			m.confirmQuit = false
+			return m, nil
+		}
 		switch k.String() {
 		case "ctrl+c", "q":
+			if mg := m.mgr(); mg != nil && mg.Total() > 0 {
+				m.confirmQuit = true
+				return m, nil
+			}
 			return m, tea.Quit
+		case "d":
+			if n > 0 {
+				if err := DeleteAgent(m.deps, m.deps.Config.Agents[m.cursor].Name, false); err != nil {
+					m.notice = err.Error() + " (press D to delete anyway)"
+				} else {
+					m.cursor = max(min(m.cursor, len(m.deps.Config.Agents)-1), 0)
+				}
+			}
+		case "D":
+			if n > 0 {
+				if err := DeleteAgent(m.deps, m.deps.Config.Agents[m.cursor].Name, true); err != nil {
+					m.notice = err.Error()
+				} else {
+					m.cursor = max(min(m.cursor, len(m.deps.Config.Agents)-1), 0)
+				}
+			}
 		case "up", "k":
 			if m.cursor > 0 {
 				m.cursor--
@@ -137,10 +171,12 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.screen, m.current = ScreenAgent, m.deps.Config.Agents[m.cursor].Name
 			}
 		case "n":
-			m.screen = ScreenCreate
+			m.screen, m.form = ScreenCreate, newCreateForm()
 		}
 	case ScreenAgent:
 		return m.agentKey(k)
+	case ScreenCreate:
+		return m.formKey(k)
 	default:
 		if k.String() == "esc" {
 			m.screen = ScreenHome
