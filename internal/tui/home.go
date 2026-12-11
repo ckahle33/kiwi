@@ -14,13 +14,6 @@ import (
 // header row above the first agent.
 const agentRowTop = 2
 
-var (
-	boxStyle   = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1)
-	titleStyle = lipgloss.NewStyle().Bold(true)
-	dimStyle   = lipgloss.NewStyle().Faint(true)
-	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("208")).Bold(true)
-)
-
 func (m Model) homeClick(y int) Model {
 	n := len(m.deps.Config.Agents)
 	switch {
@@ -47,7 +40,7 @@ func (m Model) agentLines() []string {
 		dot, status := "○", dimStyle.Render("no sessions")
 		if count > 0 {
 			st := m.deps.Sessions.Status(a.Name)
-			dot, status = "●", plural(count, "session")+"  "+st.String()
+			dot, status = "●", plural(count, "session")+"  "+stateStyle(st).Render(st.String())
 			if st == detect.NeedsYou {
 				status = plural(count, "session") + "  " + warnStyle.Render("needs you!")
 			}
@@ -91,8 +84,8 @@ func (m Model) calendarLines() []string {
 	return out
 }
 
-// View renders the home screen (and placeholders for the other screens).
-func (m Model) View() string {
+// screen renders the current screen, unpainted.
+func (m Model) renderScreen() string {
 	switch m.screen {
 	case ScreenAgent:
 		return m.agentView()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/charmbracelet/lipgloss"
 	"os/exec"
 	"sync"
 
@@ -121,6 +122,7 @@ func (m *Manager) start(p *Pane, t session.Tool, prompt string) error {
 		return err
 	}
 	tm := term.New(rows, cols)
+	tm.SetColors(lipgloss.Color(colFG), lipgloss.Color(colBG))
 	p.mu.Lock()
 	p.tool, p.sess, p.term, p.tail, p.state, p.exited = t, s, tm, nil, detect.Working, false
 	p.mu.Unlock()

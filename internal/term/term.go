@@ -2,6 +2,7 @@
 package term
 
 import (
+	"image/color"
 	"io"
 	"strings"
 	"sync"
@@ -93,3 +94,18 @@ func (t *Term) Cursor() (row, col int) {
 
 // Close stops the emulator's internal pipes.
 func (t *Term) Close() { t.e.Close() }
+
+// SetColors sets the default foreground and background, which programs learn when they ask the terminal.
+func (t *Term) SetColors(fg, bg color.Color) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.e.SetDefaultForegroundColor(fg)
+	t.e.SetDefaultBackgroundColor(bg)
+}
+
+// Background is the default background color.
+func (t *Term) Background() color.Color {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.e.BackgroundColor()
+}

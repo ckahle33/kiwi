@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"kiwi/internal/session"
 )
@@ -187,12 +186,6 @@ func (m Model) formClick(x, y int) Model {
 	}
 	return m
 }
-
-var (
-	accent    = lipgloss.NewStyle().Foreground(lipgloss.Color("39")).Bold(true)
-	reverse   = lipgloss.NewStyle().Reverse(true)
-	cursorBar = accent.Render("▌")
-)
 
 func (f *createForm) input(field int, value, placeholder string) string {
 	if f.idx != field {

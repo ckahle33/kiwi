@@ -1,6 +1,7 @@
 package term
 
 import (
+	"image/color"
 	"os"
 	"strings"
 	"testing"
@@ -107,5 +108,14 @@ func TestHiddenCursorIsNotDrawn(t *testing.T) {
 	tm.Write([]byte("abc\x1b[?25l"))
 	if strings.Contains(tm.LinesWithCursor()[0], "\x1b[7m") {
 		t.Fatal("cursor drawn although the program hid it")
+	}
+}
+
+func TestDefaultColorsAreReportedToPrograms(t *testing.T) {
+	tm := New(3, 20)
+	tm.SetColors(color.RGBA{0xc0, 0xca, 0xf5, 0xff}, color.RGBA{0x1a, 0x1b, 0x26, 0xff})
+	r, g, b, _ := tm.Background().RGBA()
+	if r>>8 != 0x1a || g>>8 != 0x1b || b>>8 != 0x26 {
+		t.Fatalf("background = %x %x %x", r>>8, g>>8, b>>8)
 	}
 }
