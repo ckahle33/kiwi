@@ -178,3 +178,36 @@ func TestTabBadgeShowsWhenAnotherProjectNeedsYou(t *testing.T) {
 		t.Fatalf("tab row: %q", row)
 	}
 }
+
+var (
+	ctrlH = tea.KeyMsg{Type: tea.KeyCtrlH}
+	ctrlL = tea.KeyMsg{Type: tea.KeyCtrlL}
+)
+
+func TestCtrlHAndCtrlLMoveBetweenProjectTabs(t *testing.T) {
+	m, _, p1, p2 := twoProjects(t, "cat")
+	for i, step := range []struct {
+		press tea.KeyMsg
+		want  string
+	}{{ctrlL, p2}, {ctrlL, p2}, {ctrlH, p1}, {ctrlH, p1}} {
+		if m = key(m, step.press); m.tab != step.want {
+			t.Fatalf("step %d: tab = %q, want %q", i, m.tab, step.want)
+		}
+	}
+}
+
+func TestCtrlHAndCtrlLInASessionSwitchTabsWithoutReachingIt(t *testing.T) {
+	m, _, p1, p2 := twoProjects(t, "cat -v")
+	m = m.enterAgent("docs")
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	p := m.openPane
+	if m = key(m, ctrlL); m.tab != p2 {
+		t.Fatalf("tab = %q", m.tab)
+	}
+	m = key(m, ctrlH)
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	time.Sleep(300 * time.Millisecond)
+	if m.tab != p1 || m.openPane != p || screenHas(p, "^L") || screenHas(p, "^H") {
+		t.Fatalf("tab=%q same pane=%v: ctrl+h/l reached the session or the session was not restored", m.tab, m.openPane == p)
+	}
+}

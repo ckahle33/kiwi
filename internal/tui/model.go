@@ -213,9 +213,18 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.projectKey(k)
 	}
 	switch k.String() {
-	case "ctrl+right":
+	case "ctrl+\\":
+		return m.cycleTab(), nil
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9":
+		if m.digitsSwitchTabs() {
+			if ps := m.visibleProjects(); int(k.Runes[0]-'1') < len(ps) {
+				return m.switchTo(ps[k.Runes[0]-'1'].Name), nil
+			}
+			return m, nil
+		}
+	case "ctrl+l", "ctrl+right":
 		return m.switchTab(1), nil
-	case "ctrl+left":
+	case "ctrl+h", "ctrl+left":
 		return m.switchTab(-1), nil
 	case "ctrl+t":
 		if !m.sessionHasKeys() {

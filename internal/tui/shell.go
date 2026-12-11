@@ -230,7 +230,7 @@ func (m Model) focusHelp() (name, hint string) {
 	}
 	switch m.screen {
 	case ScreenHome:
-		return "AGENTS", "enter open · n new agent · d delete · tab next area · ctrl+←/→ or [ ] project · ctrl+t add project · q quit"
+		return "AGENTS", "enter open · n new agent · d delete · tab next area · 1-9 or ctrl+\\ project · ctrl+t add project · q quit"
 	case ScreenAgent:
 		if m.asking {
 			return "NEW SESSION", "enter start · esc cancel · tab next area"
@@ -240,7 +240,7 @@ func (m Model) focusHelp() (name, hint string) {
 		if m.openPane != nil && m.openPane.Exited() {
 			return "SESSION", "this session ended · esc back to the list · tab next area"
 		}
-		return "SESSION", "keys go to the session (tab too) · option+←/→ or ctrl+] switch area · esc list · ctrl+e sends Esc"
+		return "SESSION", "keys go to the session (tab too) · ctrl+] switch area · ctrl+\\ next project · esc list · ctrl+e sends Esc"
 	case ScreenCreate:
 		return "NEW AGENT", "tab / shift+tab move between fields · esc cancel"
 	}

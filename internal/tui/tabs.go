@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,6 +93,32 @@ func (m Model) switchTab(d int) Model {
 		}
 	}
 	return m
+}
+
+// cycleTab moves to the next tab, wrapping from the last to the first.
+func (m Model) cycleTab() Model {
+	ps := m.visibleProjects()
+	for i, p := range ps {
+		if p.Name == m.tab {
+			return m.switchTo(ps[(i+1)%len(ps)].Name)
+		}
+	}
+	return m
+}
+
+// digitsSwitchTabs reports whether 1-9 jump to a tab: everywhere except where they would be typed (a
+// live session, the new-session prompt, the new-agent form and the new-note title).
+func (m Model) digitsSwitchTabs() bool {
+	if m.sessionHasKeys() {
+		return false
+	}
+	switch m.focus {
+	case FocusCenter:
+		return m.screen != ScreenCreate && !(m.screen == ScreenAgent && m.asking)
+	case FocusRight:
+		return !m.askNote
+	}
+	return true
 }
 
 // closeTab stops the current project's sessions and hides its tab; its agents and worktrees stay.
@@ -195,14 +222,18 @@ func (m Model) tabRow() (string, []tabSpan) {
 	var b strings.Builder
 	var spans []tabSpan
 	x := 0
-	for _, p := range m.visibleProjects() {
+	for i, p := range m.visibleProjects() {
 		plainBadge, badge := m.tabBadge(p.Name)
-		plain := " " + p.Name + plainBadge + " "
-		label := " " + p.Name + badge + " "
+		num := ""
+		if i < 9 {
+			num = fmt.Sprintf("%d ", i+1)
+		}
+		plain := " " + num + p.Name + plainBadge + " "
+		var label string
 		if p.Name == m.tab {
-			label = lipgloss.NewStyle().Bold(true).Background(lipgloss.Color(colSelection)).Foreground(lipgloss.Color(colBlue)).Render(" "+p.Name) + badge + reverse.Render(" ")
+			label = lipgloss.NewStyle().Bold(true).Background(lipgloss.Color(colSelection)).Foreground(lipgloss.Color(colBlue)).Render(" "+num+p.Name) + badge + reverse.Render(" ")
 		} else {
-			label = dimStyle.Render(" "+p.Name) + badge + " "
+			label = dimStyle.Render(" "+num+p.Name) + badge + " "
 		}
 		w := lipgloss.Width(plain)
 		spans = append(spans, tabSpan{p.Name, x, x + w})
