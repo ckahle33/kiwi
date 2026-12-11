@@ -103,7 +103,3 @@ func (m Model) View() string {
 	hint := dimStyle.Render("click an agent or ↑/↓ + enter to open · n new agent · q quit")
 	return lipgloss.JoinHorizontal(lipgloss.Top, l, r) + "\n" + hint
 }
-
-func (m Model) agentView() string {
-	return fmt.Sprintf("%s\n\n(esc to go back home)", m.current)
-}

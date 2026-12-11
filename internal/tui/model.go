@@ -22,6 +22,7 @@ const (
 )
 
 // SessionManager is what the UI needs to know about running sessions.
+// SessionManager is what the home screen needs to know about running sessions.
 type SessionManager interface {
 	Count(agent string) int
 	Status(agent string) detect.State
@@ -41,6 +42,8 @@ type Model struct {
 	screen        Screen
 	current       string // agent shown in ScreenAgent
 	cursor        int    // highlighted agent on the home screen
+	focus         int    // focused pane in the agent view
+	notice        string // last error to show in the agent view
 	width, height int
 }
 
@@ -48,6 +51,16 @@ type Model struct {
 func New(d Deps) tea.Model { return Model{deps: d, width: 100, height: 30} }
 
 type pimMsg struct{}
+type pollMsg struct{}
+
+func pollCmd(mg *Manager) tea.Cmd {
+	return func() tea.Msg {
+		time.Sleep(time.Second)
+		mg.Poll()
+		return pollMsg{}
+	}
+}
+
 type tickMsg time.Time
 
 func refreshPIM(c *pim.Cache) tea.Cmd {
@@ -65,10 +78,14 @@ func tick() tea.Cmd {
 
 // Init starts the first Calendar/Notes fetch and the refresh timer.
 func (m Model) Init() tea.Cmd {
-	if m.deps.PIM == nil {
-		return nil
+	var cmds []tea.Cmd
+	if m.deps.PIM != nil {
+		cmds = append(cmds, refreshPIM(m.deps.PIM), tick())
 	}
-	return tea.Batch(refreshPIM(m.deps.PIM), tick())
+	if mg := m.mgr(); mg != nil {
+		cmds = append(cmds, pollCmd(mg))
+	}
+	return tea.Batch(cmds...)
 }
 
 // Update handles input and messages.
@@ -76,13 +93,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.layout()
+	case pollMsg:
+		if mg := m.mgr(); mg != nil {
+			return m, pollCmd(mg)
+		}
 	case tickMsg:
 		if m.deps.PIM != nil {
 			return m, tea.Batch(refreshPIM(m.deps.PIM), tick())
 		}
 	case tea.MouseMsg:
-		if m.screen == ScreenHome && msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			return m.homeClick(msg.Y), nil
+		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
+			switch m.screen {
+			case ScreenHome:
+				return m.homeClick(msg.Y), nil
+			case ScreenAgent:
+				return m.agentClick(msg.X, msg.Y), nil
+			}
 		}
 	case tea.KeyMsg:
 		return m.handleKey(msg)
@@ -112,6 +139,8 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "n":
 			m.screen = ScreenCreate
 		}
+	case ScreenAgent:
+		return m.agentKey(k)
 	default:
 		if k.String() == "esc" {
 			m.screen = ScreenHome
