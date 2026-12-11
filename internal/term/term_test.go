@@ -1,0 +1,87 @@
+package term
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestPlainTextRendered(t *testing.T) {
+	tm := New(5, 20)
+	tm.Write([]byte("hello\r\nworld"))
+	l := tm.PlainLines()
+	if !strings.HasPrefix(l[0], "hello") || !strings.HasPrefix(l[1], "world") {
+		t.Fatalf("lines = %q", l)
+	}
+	if len(l) != 5 {
+		t.Fatalf("want 5 lines, got %d", len(l))
+	}
+}
+
+func TestCursorMoveAndClear(t *testing.T) {
+	tm := New(5, 20)
+	tm.Write([]byte("abc\x1b[2J\x1b[1;1Hx"))
+	l := tm.PlainLines()
+	if !strings.HasPrefix(l[0], "x") || strings.Contains(l[0], "abc") {
+		t.Fatalf("line0 = %q", l[0])
+	}
+	if r, c := tm.Cursor(); r != 0 || c != 1 {
+		t.Fatalf("cursor = %d,%d", r, c)
+	}
+}
+
+func TestResizeKeepsContent(t *testing.T) {
+	tm := New(5, 20)
+	tm.Write([]byte("keepme"))
+	tm.Resize(10, 40)
+	l := tm.PlainLines()
+	if len(l) != 10 || !strings.HasPrefix(l[0], "keepme") {
+		t.Fatalf("lines = %q", l)
+	}
+}
+
+func TestAltScreenEnterExit(t *testing.T) {
+	tm := New(5, 20)
+	tm.Write([]byte("main\x1b[?1049hALT"))
+	if !strings.Contains(strings.Join(tm.PlainLines(), "\n"), "ALT") {
+		t.Fatal("alt content missing")
+	}
+	tm.Write([]byte("\x1b[?1049l"))
+	all := strings.Join(tm.PlainLines(), "\n")
+	if !strings.Contains(all, "main") || strings.Contains(all, "ALT") {
+		t.Fatalf("after exit: %q", all)
+	}
+}
+
+func TestStyledLinesCarryEscapes(t *testing.T) {
+	tm := New(3, 20)
+	tm.Write([]byte("\x1b[31mred\x1b[0m"))
+	if !strings.Contains(tm.Lines()[0], "\x1b[") {
+		t.Fatalf("no styling in %q", tm.Lines()[0])
+	}
+}
+
+func TestClaudeFixtureRendersTrustPrompt(t *testing.T) {
+	tm := New(30, 100)
+	tm.Write(fixture(t, "claude.bin")) // emulator queries must not deadlock the write
+	if all := strings.Join(tm.PlainLines(), "\n"); !strings.Contains(all, "Yes, I trust this folder") {
+		t.Fatalf("screen:\n%s", all)
+	}
+}
+
+func TestGeminiFixtureRendersTrustDialog(t *testing.T) {
+	tm := New(30, 100)
+	tm.Write(fixture(t, "gemini.bin"))
+	if all := strings.Join(tm.PlainLines(), "\n"); !strings.Contains(all, "Do you trust the files in this folder?") {
+		t.Fatalf("screen:\n%s", all)
+	}
+}
