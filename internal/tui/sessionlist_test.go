@@ -136,17 +136,20 @@ func TestNewSessionAsksForAPromptThenStartsClaudeWithIt(t *testing.T) {
 	if mgr.Count("docs") != 1 {
 		t.Fatalf("count = %d", mgr.Count("docs"))
 	}
-	if v := m.View(); !strings.Contains(v, "write the docs") || strings.Contains(v, "What should this session work on?") {
-		t.Fatalf("title missing or prompt still open:\n%s", v)
+	if m.screen != ScreenSession || m.openPane == nil {
+		t.Fatalf("answering the prompt should open the new session full screen: screen=%v", m.screen)
+	}
+	if v := m.View(); !strings.Contains(v, "write the docs · docs/s") || strings.Contains(v, "What should this session work on?") {
+		t.Fatalf("full-screen header should lead with the title:\n%s", v)
 	}
 	dir := m.deps.Repo // the agent's worktree in this test
 	waitFor(t, "first input reaching claude", func() bool {
 		b, _ := os.ReadFile(filepath.Join(dir, "first.txt"))
 		return string(b) == "write the docs"
 	})
-	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	if v := m.View(); !strings.Contains(v, "write the docs · docs/s") {
-		t.Fatalf("full-screen header should lead with the title:\n%s", v)
+	m = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if v := m.View(); m.screen != ScreenAgent || !strings.Contains(v, "write the docs") {
+		t.Fatalf("esc should return to the list, which shows the title: screen=%v\n%s", m.screen, v)
 	}
 }
 
@@ -239,5 +242,42 @@ func TestQInAFullScreenSessionIsTypedNotBack(t *testing.T) {
 	waitFor(t, "typed letters reaching the session", func() bool { return screenHas(ps[0], "jkq") })
 	if m.screen != ScreenSession {
 		t.Fatalf("q left the session: %v", m.screen)
+	}
+}
+
+func TestEnteringAnAgentFromHomeOpensThePromptAndEnterStartsTheSession(t *testing.T) {
+	fakeTools(t, map[string]string{"claude": `printf '%s' "$1" > "$PWD/first.txt"; cat`})
+	d := lifecycleDeps(t)
+	a := agentFor(d.Repo, "claude")
+	d.Config.Agents = []config.Agent{a}
+	mgr := d.Sessions.(*Manager)
+	defer mgr.StopAll()
+	m := New(d).(Model)
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter}) // enter the highlighted agent from home
+	if m.screen != ScreenAgent || !m.asking || !strings.Contains(m.View(), "What should this session work on?") {
+		t.Fatalf("expected the prompt: screen=%v asking=%v\n%s", m.screen, m.asking, m.View())
+	}
+	m = key(m, runes("tidy the docs"))
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.screen != ScreenSession || mgr.Count("docs") != 1 {
+		t.Fatalf("screen=%v count=%d", m.screen, mgr.Count("docs"))
+	}
+	waitFor(t, "first input", func() bool {
+		b, _ := os.ReadFile(filepath.Join(d.Repo, "first.txt"))
+		return string(b) == "tidy the docs"
+	})
+}
+
+func TestEscFromTheFirstPromptShowsExistingSessions(t *testing.T) {
+	m, mgr, ps := listModel(t, map[string]string{"claude": "cat"}, 2)
+	m.screen, m.asking = ScreenHome, false
+	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if !m.asking {
+		t.Fatal("no prompt on entering an agent that already has sessions")
+	}
+	m = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	v := m.View()
+	if m.screen != ScreenAgent || mgr.Count("docs") != 2 || !strings.Contains(v, ps[0].ID) || !strings.Contains(v, ps[1].ID) {
+		t.Fatalf("existing sessions not listed:\n%s", v)
 	}
 }

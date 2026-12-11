@@ -174,7 +174,7 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if n > 0 {
-				m.screen, m.current = ScreenAgent, m.deps.Config.Agents[m.cursor].Name
+				return m.enterAgent(m.deps.Config.Agents[m.cursor].Name), nil
 			}
 		case "n":
 			m.screen, m.form = ScreenCreate, newCreateForm()

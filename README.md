@@ -6,6 +6,7 @@ Run several coding-agent sessions at once, one git worktree per agent, with a ho
 go build -o kiwi ./cmd/kiwi && ./kiwi --repo ~/src/workbench.pub
 ```
 
+- Opening an agent from home lands on a prompt ("What should this session work on?"). Enter starts the session and opens it full screen; esc shows that agent's list of sessions instead.
 - Home: your agents with a status each (working, idle, needs you), Today, Notes. Click an agent (or arrows + enter) to open it. `n` creates an agent, `d` deletes one, `q` quits.
 - Agent view: a list of that agent's sessions. `enter` (or a click) opens one full screen, `n` asks what the new session should work on (that text becomes its title and is passed to the tool as its first input; empty starts it with no prompt), `x` (or `[close]`) closes one, `s` switches its model, `esc` goes back.
 - Keys: `j`/`k` move up and down in every list, `h`/`l` move sideways in the form's model chooser and buttons, and `q` goes back (from the session list, or cancels the form). Where you are typing (the form's text fields, the new-session prompt, a full-screen session) letters are just typed, so use Esc there. On the home screen `q` quits.

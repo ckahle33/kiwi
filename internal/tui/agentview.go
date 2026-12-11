@@ -70,6 +70,12 @@ func (m Model) fitOpenPane() {
 	}
 }
 
+// enterAgent opens an agent straight on the new-session prompt; esc from it shows the agent's session list.
+func (m Model) enterAgent(name string) Model {
+	m.screen, m.current, m.sel = ScreenAgent, name, 0
+	return m.askForSession()
+}
+
 // askForSession opens the new-session prompt.
 func (m Model) askForSession() Model {
 	m.asking, m.askText, m.notice = true, "", ""
@@ -100,7 +106,7 @@ func (m Model) askKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// newSession starts a session whose title is task, passed to the tool as its first input.
+// newSession starts a session whose title is task, passed to the tool as its first input, and opens it full screen.
 func (m Model) newSession(task string) Model {
 	mg := m.mgr()
 	if mg == nil {
@@ -108,12 +114,15 @@ func (m Model) newSession(task string) Model {
 	}
 	for _, a := range m.deps.Config.Agents {
 		if a.Name == m.current {
-			if _, err := mg.NewSession(a, task, max(m.height-2, 3), max(m.width, 10)); err != nil {
+			p, err := mg.NewSession(a, task, max(m.height-2, 3), max(m.width, 10))
+			if err != nil {
 				m.notice = err.Error()
-			} else {
-				m.notice = ""
-				m.sel = len(mg.Panes(a.Name)) - 1
+				break
 			}
+			m.notice = ""
+			m.sel = len(mg.Panes(a.Name)) - 1
+			m.screen, m.openPane = ScreenSession, p // a new session opens full screen straight away
+			m.fitOpenPane()
 		}
 	}
 	return m
@@ -292,7 +301,7 @@ func (m Model) agentView() string {
 	if m.asking {
 		lines = append(lines, "", titleStyle.Render("What should this session work on?"),
 			cursorBar+" "+m.askText+accent.Render("█"),
-			dimStyle.Render("It becomes the session's title and the first thing claude is told. Empty starts it with no prompt. enter start · esc cancel"))
+			dimStyle.Render("It becomes the session's title and the first thing claude is told. Empty starts it with no prompt. enter start · esc see this agent's sessions"))
 		return strings.Join(lines, "\n")
 	}
 	lines = append(lines, "", dimStyle.Render("↑/↓ select · enter open full screen · n new · x close · s switch model · q/esc back"))

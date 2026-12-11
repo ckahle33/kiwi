@@ -73,11 +73,18 @@ func TestClickAgentOpensAgentView(t *testing.T) {
 	}
 }
 
-func TestEscReturnsHome(t *testing.T) {
+func TestEscStepsBackFromThePromptToTheListAndThenHome(t *testing.T) {
 	m := click(newModel(t, okProvider{}), 4, agentRowTop)
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if next.(Model).screen != ScreenHome {
-		t.Fatalf("screen = %v", next.(Model).screen)
+	if !m.asking {
+		t.Fatal("entering an agent should open the prompt")
+	}
+	m = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.screen != ScreenAgent || m.asking {
+		t.Fatalf("first esc: screen=%v asking=%v", m.screen, m.asking)
+	}
+	m = key(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.screen != ScreenHome {
+		t.Fatalf("second esc: screen = %v", m.screen)
 	}
 }
 
@@ -136,7 +143,9 @@ func TestHomeShowsAllDayEventsAsSuch(t *testing.T) {
 
 type calendarDeniedProvider struct{}
 
-func (calendarDeniedProvider) Today(context.Context) ([]pim.Event, error) { return nil, pim.ErrCalendarDenied }
+func (calendarDeniedProvider) Today(context.Context) ([]pim.Event, error) {
+	return nil, pim.ErrCalendarDenied
+}
 func (calendarDeniedProvider) Notes(context.Context) ([]pim.Note, error) {
 	return []pim.Note{{Title: "workbench ideas"}}, nil
 }

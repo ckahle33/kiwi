@@ -20,7 +20,7 @@ func (m Model) homeClick(y int) Model {
 	switch {
 	case y >= agentRowTop && y < agentRowTop+n:
 		m.cursor = y - agentRowTop
-		m.screen, m.current = ScreenAgent, m.deps.Config.Agents[m.cursor].Name
+		m = m.enterAgent(m.deps.Config.Agents[m.cursor].Name)
 	case y == agentRowTop+n+1:
 		m.screen, m.form = ScreenCreate, newCreateForm()
 	}
