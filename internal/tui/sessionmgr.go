@@ -32,6 +32,7 @@ type Pane struct {
 	note      string
 	pending   bool // quota hit, waiting for the person to approve a switch
 	exhausted bool // quota hit and nothing left in the chain
+	exited    bool // the process has ended; the screen stays so a final message can be read
 	state     detect.State
 	rows      int
 	cols      int
@@ -39,6 +40,7 @@ type Pane struct {
 
 func (p *Pane) Tool() session.Tool   { p.mu.Lock(); defer p.mu.Unlock(); return p.tool }
 func (p *Pane) Note() string         { p.mu.Lock(); defer p.mu.Unlock(); return p.note }
+func (p *Pane) Exited() bool         { p.mu.Lock(); defer p.mu.Unlock(); return p.exited }
 func (p *Pane) Pending() bool        { p.mu.Lock(); defer p.mu.Unlock(); return p.pending }
 func (p *Pane) State() detect.State  { p.mu.Lock(); defer p.mu.Unlock(); return p.state }
 func (p *Pane) Lines() []string      { p.mu.Lock(); t := p.term; p.mu.Unlock(); return t.Lines() }
@@ -114,7 +116,7 @@ func (m *Manager) start(p *Pane, t session.Tool, prompt string) error {
 	}
 	tm := term.New(rows, cols)
 	p.mu.Lock()
-	p.tool, p.sess, p.term, p.tail, p.state = t, s, tm, nil, detect.Working
+	p.tool, p.sess, p.term, p.tail, p.state, p.exited = t, s, tm, nil, detect.Working, false
 	p.mu.Unlock()
 	go func() {
 		for b := range s.Output() {
@@ -128,21 +130,33 @@ func (m *Manager) start(p *Pane, t session.Tool, prompt string) error {
 			}
 			p.mu.Unlock()
 		}
+		p.mu.Lock()
+		if p.sess == s {
+			p.exited = true
+		}
+		p.mu.Unlock()
 	}()
 	return nil
 }
 
-// Count is the number of sessions for an agent.
+// Count is the number of live sessions for an agent.
 func (m *Manager) Count(agent string) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.panes[agent])
+	n := 0
+	for _, p := range m.Panes(agent) {
+		if !p.Exited() {
+			n++
+		}
+	}
+	return n
 }
 
 // Status is the most urgent state among an agent's sessions.
 func (m *Manager) Status(agent string) detect.State {
 	worst := detect.Idle
 	for _, p := range m.Panes(agent) {
+		if p.Exited() && p.State() != detect.QuotaHit {
+			continue
+		}
 		switch s := p.State(); {
 		case s == detect.NeedsYou || s == detect.QuotaHit:
 			return s
@@ -153,14 +167,22 @@ func (m *Manager) Status(agent string) detect.State {
 	return worst
 }
 
-// Total is the number of running sessions across all agents.
+// Total is the number of live sessions across all agents.
 func (m *Manager) Total() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
+	var all []*Pane
 	for _, ps := range m.panes {
-		n += len(ps)
+		all = append(all, ps...)
 	}
+	m.mu.Unlock()
+	n := 0
+	for _, p := range all {
+		if !p.Exited() {
+			n++
+		}
+	}
+	m.mu.Lock()
 	return n
 }
 

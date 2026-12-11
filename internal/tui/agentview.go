@@ -184,7 +184,11 @@ func (m Model) agentView() string {
 			if i == m.focus%n {
 				style = style.BorderForeground(lipgloss.Color("39"))
 			}
-			title := fmt.Sprintf("%s · %s · %s", p.ID, p.Tool(), p.State())
+			state := p.State().String()
+			if p.Exited() {
+				state = "exited"
+			}
+			title := fmt.Sprintf("%s · %s · %s", p.ID, p.Tool(), state)
 			boxes = append(boxes, style.Width(w).MaxWidth(w+2).Render(titleStyle.Render(title)+"\n"+strings.Join(lines, "\n")))
 			if p.Pending() {
 				notes = append(notes, warnStyle.Render(fmt.Sprintf("%s hit its quota. Press ctrl+y to switch to the next tool.", p.ID)))

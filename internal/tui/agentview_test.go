@@ -197,3 +197,28 @@ func TestOverlapWarningShown(t *testing.T) {
 		t.Fatalf("status = %v", mgr.Status("docs"))
 	}
 }
+
+func TestExitedSessionIsNotCountedAsRunning(t *testing.T) {
+	fakeTools(t, map[string]string{"claude": "echo done"})
+	d := lifecycleDeps(t)
+	a := agentFor(d.Repo, "claude")
+	d.Config.Agents = []config.Agent{a}
+	mgr := d.Sessions.(*Manager)
+	p, err := mgr.NewSession(a, "", 20, 80)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session to exit", func() bool { return p.Exited() })
+	if mgr.Total() != 0 || mgr.Count("docs") != 0 {
+		t.Fatalf("total=%d count=%d, want 0 live sessions", mgr.Total(), mgr.Count("docs"))
+	}
+	m := New(d).(Model)
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	if cmd == nil || cmd() != tea.Quit() {
+		t.Fatal("quit asked for confirmation with no live sessions")
+	}
+	m.screen, m.current = ScreenAgent, "docs"
+	if v := m.View(); !strings.Contains(v, "exited") {
+		t.Fatalf("pane does not say it exited:\n%s", v)
+	}
+}
