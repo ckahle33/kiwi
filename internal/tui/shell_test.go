@@ -75,11 +75,12 @@ func TestSessionScreenKeepsAgentsRemindersCalendarAndNotesVisible(t *testing.T) 
 
 func TestSessionIsSizedToTheCenterColumn(t *testing.T) {
 	m, _, panes := shellModel(t, 140, "stty size; cat", 1)
-	_, centerW, _ := m.sessionLayout()
+	_, centerW, _ := m.layout()
 	if centerW >= 140 || centerW < 60 {
 		t.Fatalf("centerW = %d", centerW)
 	}
-	waitFor(t, "size report", func() bool { return screenHas(panes[0], "28 "+itoa(centerW)) })
+	// rows: window height 30 minus the status bar, the box border (2), the title and hint lines (2)
+	waitFor(t, "size report", func() bool { return screenHas(panes[0], "25 "+itoa(centerW-2)) })
 }
 
 func itoa(n int) string { return fmt.Sprint(n) }
@@ -90,12 +91,12 @@ func TestSidebarsCollapseOnNarrowWindows(t *testing.T) {
 		wantLeft, wantRight bool
 		wantCenterAtLeast   int
 	}{
-		{160, true, true, 80}, {120, true, true, 60}, {100, true, false, 70}, {70, false, false, 70},
+		{160, true, true, 80}, {110, true, true, 50}, {90, true, false, 60}, {70, false, false, 70},
 	}
 	for _, c := range cases {
 		m, _, panes := shellModel(t, c.width, "echo hello-from-session; cat", 1)
 		waitFor(t, "output", func() bool { return screenHas(panes[0], "hello-from-session") })
-		left, center, right := m.sessionLayout()
+		left, center, right := m.layout()
 		if (left > 0) != c.wantLeft || (right > 0) != c.wantRight || center < c.wantCenterAtLeast || left+center+right != c.width {
 			t.Errorf("width %d: layout = %d/%d/%d", c.width, left, center, right)
 		}
@@ -156,11 +157,12 @@ func TestKeysInASessionStillGoToTheSessionIncludingTab(t *testing.T) {
 	}
 }
 
-func TestTabOnHomeWithNothingToSelectSaysWhy(t *testing.T) {
+func TestTabOnHomeMovesFocusToTheNotesBoxAndExplainsAMissingFolder(t *testing.T) {
 	p := &notesProvider{missing: true}
 	m := newModel(t, p)
-	m = key(m, tea.KeyMsg{Type: tea.KeyTab})
-	if m.focusNotes || !strings.Contains(m.View(), "no notes") {
-		t.Fatalf("tab did nothing visible (focusNotes=%v):\n%s", m.focusNotes, m.View())
+	m = key(m, tabKey)
+	v := m.View()
+	if m.focus != FocusRight || !strings.Contains(v, "Press c") || len(thickCols(v)) != 1 {
+		t.Fatalf("focus=%v thick=%v:\n%s", m.focus, thickCols(v), v)
 	}
 }

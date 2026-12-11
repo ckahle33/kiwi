@@ -188,11 +188,11 @@ func TestFormRequiresAtLeastOneTool(t *testing.T) {
 
 func TestFormMouseFocusesFieldAndCancelReturnsHome(t *testing.T) {
 	m, _ := formModel(t)
-	m = click(m, 5, formFieldTop+formFieldStride*fieldBranch+1)
+	m = clickIn(m, 5, formFieldTop+formFieldStride*fieldBranch+1)
 	if m.form.idx != fieldBranch {
 		t.Fatalf("idx = %d", m.form.idx)
 	}
-	m = click(m, 14, formButtonsRow)
+	m = clickIn(m, 14, formButtonsRow)
 	if m.screen != ScreenHome || m.form != nil {
 		t.Fatalf("screen=%v form=%v", m.screen, m.form)
 	}

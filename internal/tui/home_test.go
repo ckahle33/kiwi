@@ -68,14 +68,14 @@ func TestHomeListsAgentsWithStatusAndSessionCount(t *testing.T) {
 }
 
 func TestClickAgentOpensAgentView(t *testing.T) {
-	m := click(newModel(t, okProvider{}), 4, agentRowTop+1) // second agent: deploy
+	m := clickIn(newModel(t, okProvider{}), 2, agentRowTop+1) // second agent: deploy
 	if m.screen != ScreenAgent || m.current != "deploy" {
 		t.Fatalf("screen=%v current=%q", m.screen, m.current)
 	}
 }
 
 func TestEscStepsBackFromThePromptToTheListAndThenHome(t *testing.T) {
-	m := click(newModel(t, okProvider{}), 4, agentRowTop)
+	m := clickIn(newModel(t, okProvider{}), 2, agentRowTop)
 	if !m.asking {
 		t.Fatal("entering an agent should open the prompt")
 	}
@@ -90,7 +90,7 @@ func TestEscStepsBackFromThePromptToTheListAndThenHome(t *testing.T) {
 }
 
 func TestNewAgentButtonOpensCreateForm(t *testing.T) {
-	m := click(newModel(t, okProvider{}), 4, agentRowTop+3+1) // button sits one row below the 3 agents
+	m := clickIn(newModel(t, okProvider{}), 2, agentRowTop+3+1) // button sits one row below the 3 agents
 	if m.screen != ScreenCreate {
 		t.Fatalf("screen = %v", m.screen)
 	}
@@ -247,6 +247,9 @@ func TestTabFocusesNotesAndEnterOpensTheNoteInTheNotesApp(t *testing.T) {
 	m = key(m, runes("j"))
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = runCmd(next.(Model), cmd)
+	if m.focus != FocusRight {
+		t.Fatalf("focus = %v", m.focus)
+	}
 	if len(p.opened) != 1 || p.opened[0] != "id-2" {
 		t.Fatalf("opened = %v", p.opened)
 	}

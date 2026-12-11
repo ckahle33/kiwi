@@ -42,7 +42,7 @@ func runes(s string) tea.KeyMsg       { return tea.KeyMsg{Type: tea.KeyRunes, Ru
 func TestAgentViewListsSessionsAndEnterOpensFullScreen(t *testing.T) {
 	m, _, ps := listModel(t, map[string]string{"claude": "cat"}, 2)
 	v := m.View()
-	for _, want := range []string{ps[0].ID, ps[1].ID, "claude"} {
+	for _, want := range []string{ps[0].ID, ps[1].ID, "[close]"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("list missing %q:\n%s", want, v)
 		}
@@ -70,8 +70,8 @@ func TestEscStepsBackThroughScreens(t *testing.T) {
 func TestSessionScreenSizesTheSessionToItsColumn(t *testing.T) {
 	m, _, ps := listModel(t, map[string]string{"claude": "stty size; cat"}, 1)
 	m = key(m, tea.KeyMsg{Type: tea.KeyEnter})
-	_, centerW, _ := m.sessionLayout()
-	waitFor(t, "centre-column size", func() bool { return screenHas(ps[0], "28 "+fmt.Sprint(centerW)) })
+	_, centerW, _ := m.layout()
+	waitFor(t, "centre-column size", func() bool { return screenHas(ps[0], "25 "+fmt.Sprint(centerW-2)) })
 }
 
 func TestCtrlEForwardsLiteralEsc(t *testing.T) {
@@ -115,8 +115,8 @@ func TestCloseSessionRemovesItAndStopsTheProcess(t *testing.T) {
 
 func TestClickCloseOnARowClosesThatSession(t *testing.T) {
 	m, mgr, ps := listModel(t, map[string]string{"claude": "cat"}, 2)
-	x := strings.Index(m.sessionRow(1), "[close]")
-	m = click(m, x+1, sessionRowTop+1)
+	x := closeColumn(m.sessionRow(1, m.centerInner()))
+	m = clickIn(m, x+1, sessionRowTop+1)
 	if got := mgr.Panes("docs"); len(got) != 1 || got[0] != ps[0] {
 		t.Fatalf("panes = %v", got)
 	}
@@ -194,7 +194,7 @@ func TestPromptTypingDoesNotTriggerListCommands(t *testing.T) {
 
 func TestClickingNewSessionOpensThePrompt(t *testing.T) {
 	m, _, _ := listModel(t, map[string]string{"claude": "cat"}, 0)
-	m = click(m, 12, 0)
+	m = clickIn(m, 12, 0) // the [+ New session] button on the list's first row
 	if !strings.Contains(m.View(), "What should this session work on?") {
 		t.Fatalf("no prompt after clicking the button:\n%s", m.View())
 	}

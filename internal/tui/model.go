@@ -3,7 +3,6 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -46,7 +45,8 @@ type Model struct {
 	screen        Screen
 	current       string // agent shown in ScreenAgent
 	cursor        int    // highlighted agent on the home screen
-	focusNotes    bool   // the notes list, not the agent list, has the home cursor
+	focus         Focus  // the area of the screen that has the keyboard
+	sideCursor    int    // highlighted row of the agents sidebar while it has focus
 	noteCursor    int    // highlighted note
 	sel           int    // highlighted session in the agent view
 	openPane      *Pane  // session shown full screen
@@ -141,16 +141,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.MouseMsg:
 		if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
-			switch m.screen {
-			case ScreenHome:
-				return m.homeClick(msg.X, msg.Y)
-			case ScreenAgent:
-				return m.agentClick(msg.X, msg.Y), nil
-			case ScreenSession:
-				return m.sessionClick(msg.X, msg.Y)
-			case ScreenCreate:
-				return m.formClick(msg.X, msg.Y), nil
-			}
+			return m.click(msg.X, msg.Y)
 		}
 	case noteActionMsg:
 		if msg.err != nil {
@@ -163,19 +154,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m = m.normalizeFocus()
+	if m.confirmQuit {
+		if k.String() == "y" {
+			if mg := m.mgr(); mg != nil {
+				mg.StopAll()
+			}
+			return m, tea.Quit
+		}
+		m.confirmQuit = false
+		return m, nil
+	}
+	switch k.String() {
+	case "ctrl+]":
+		return m.cycleFocus(), nil
+	case "tab":
+		if m.tabCyclesFocus() {
+			return m.cycleFocus(), nil
+		}
+	}
+	switch m.focus {
+	case FocusLeft:
+		return m.leftKey(k)
+	case FocusRight:
+		return m.rightKey(k)
+	}
 	switch m.screen {
 	case ScreenHome:
 		n := len(m.deps.Config.Agents)
-		if m.confirmQuit {
-			if k.String() == "y" {
-				if mg := m.mgr(); mg != nil {
-					mg.StopAll()
-				}
-				return m, tea.Quit
-			}
-			m.confirmQuit = false
-			return m, nil
-		}
 		switch k.String() {
 		case "ctrl+c", "q":
 			if mg := m.mgr(); mg != nil && mg.Total() > 0 {
@@ -199,37 +205,17 @@ func (m Model) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 					m.cursor = max(min(m.cursor, len(m.deps.Config.Agents)-1), 0)
 				}
 			}
-		case "tab":
-			if _, _, notes := m.rightPane(); len(notes) > 0 {
-				m.focusNotes = !m.focusNotes
-				m.noteCursor = 0
-				m.notice = ""
-			} else {
-				m.notice = "no notes to select: add notes to the kiwi folder in Notes (press c to create the folder if it is missing)"
-			}
 		case "c":
-			if m.deps.PIM != nil {
-				if _, err := m.deps.PIM.Errors(); errors.Is(err, pim.ErrNotesFolderMissing) {
-					return m, m.createFolderCmd()
-				}
-			}
+			return m.createFolderIfMissing()
 		case "up", "k":
-			if m.focusNotes {
-				m.noteCursor = max(m.noteCursor-1, 0)
-			} else if m.cursor > 0 {
+			if m.cursor > 0 {
 				m.cursor--
 			}
 		case "down", "j":
-			if m.focusNotes {
-				_, _, notes := m.rightPane()
-				m.noteCursor = min(m.noteCursor+1, max(len(notes)-1, 0))
-			} else if m.cursor < n-1 {
+			if m.cursor < n-1 {
 				m.cursor++
 			}
 		case "enter":
-			if _, _, notes := m.rightPane(); m.focusNotes && m.noteCursor < len(notes) {
-				return m, m.openNoteCmd(notes[m.noteCursor])
-			}
 			if n > 0 {
 				return m.enterAgent(m.deps.Config.Agents[m.cursor].Name), nil
 			}

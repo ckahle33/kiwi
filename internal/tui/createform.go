@@ -239,7 +239,7 @@ func (f *createForm) chainRow() string {
 	return lead + strings.Join(parts, "   ")
 }
 
-func (m Model) createView() string {
+func (m Model) createView(inner int) string {
 	f := m.form
 	if f == nil {
 		f = newCreateForm()
@@ -250,7 +250,7 @@ func (m Model) createView() string {
 		}
 		return "  " + titleStyle.Render(s)
 	}
-	hint := func(s string) string { return "  " + dimStyle.Render(s) }
+	hint := func(s string) string { return "  " + dimStyle.Render(clip(s, max(inner-2, 8))) }
 	btn := func(field int, s string) string {
 		if f.idx == field {
 			return reverse.Render(s)

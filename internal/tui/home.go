@@ -3,42 +3,30 @@ package tui
 import (
 	"errors"
 	"fmt"
-	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"kiwi/internal/detect"
 	"kiwi/internal/pim"
 )
 
-// Layout constants shared by rendering and mouse hit-testing: the left box has a border row and a
-// header row above the first agent.
-const agentRowTop = 2
+// agentRowTop is the row of the first agent in the home screen's centre column (a title row is above it).
+const agentRowTop = 1
 
-// homeClick handles a left click at (x, y); it returns a command when the click opens a note.
-func (m Model) homeClick(x, y int) (Model, tea.Cmd) {
-	if m.deps.PIM != nil {
-		if leftW, _ := m.rightWidths(); x >= leftW-2 {
-			_, at, notes := m.rightPane()
-			if i := y - 1 - at; at >= 0 && i >= 0 && i < len(notes) { // the box's top border is row 0
-				m.focusNotes, m.noteCursor = true, i
-				return m, m.openNoteCmd(notes[i])
-			}
-			return m, nil
-		}
-	}
+// homeClick handles a left click at (x, y) inside the home screen's centre column.
+func (m Model) homeClick(x, y int) Model {
 	n := len(m.deps.Config.Agents)
 	switch {
 	case y >= agentRowTop && y < agentRowTop+n:
-		m.focusNotes = false
 		m.cursor = y - agentRowTop
 		m = m.enterAgent(m.deps.Config.Agents[m.cursor].Name)
 	case y == agentRowTop+n+1:
 		m.screen, m.form = ScreenCreate, newCreateForm()
 	}
-	return m, nil
+	return m
 }
 
 func plural(n int, one string) string {
@@ -48,7 +36,7 @@ func plural(n int, one string) string {
 	return fmt.Sprintf("%d %ss", n, one)
 }
 
-func (m Model) agentLines() []string {
+func (m Model) agentLines(inner int) []string {
 	var rows []string
 	for i, a := range m.deps.Config.Agents {
 		count := m.deps.Sessions.Count(a.Name)
@@ -66,22 +54,16 @@ func (m Model) agentLines() []string {
 		} else {
 			row = " " + row
 		}
-		rows = append(rows, row)
+		rows = append(rows, ansi.Truncate(row, inner, "…"))
 	}
 	return rows
-}
-
-// rightWidths returns the width of the agents box and the text width inside the right box.
-func (m Model) rightWidths() (leftW, inner int) {
-	leftW = m.width * 55 / 100
-	return leftW, max(m.width-leftW-6, 10)
 }
 
 // rightPane is the Today / Reminders / Notes column. Lines are wrapped to the box here, not by the box,
 // so the row of each note is known exactly and mouse clicks can be matched to it.
 func (m Model) rightPane() (lines []string, notesAt int, notes []pim.Note) {
-	_, inner := m.rightWidths()
-	return m.rightPaneW(inner)
+	_, _, rw := m.layout()
+	return m.rightPaneW(max(rw-4, 10))
 }
 
 // rightPaneW is rightPane for a given text width, so the same column can sit beside a session.
@@ -110,12 +92,12 @@ func (m Model) rightPaneW(inner int) (lines []string, notesAt int, notes []pim.N
 		add(dimStyle.Render("nothing scheduled"))
 	}
 	add(m.sourceProblem("Calendar", evErr)...)
-	add(m.reminderLines()...)
+	add(m.reminderLines(inner)...)
 	add("", titleStyle.Render("Notes"))
 	notesAt = len(lines)
 	for i, n := range notes {
 		row := "▸ " + clip(n.Title, inner-2)
-		if m.focusNotes && i == m.noteCursor {
+		if m.focus == FocusRight && i == m.noteCursor {
 			row = cursorBar + reverse.Render(clip(n.Title, inner-2))
 		}
 		lines = append(lines, row)
@@ -130,7 +112,7 @@ func (m Model) rightPaneW(inner int) (lines []string, notesAt int, notes []pim.N
 const maxReminders = 6
 
 // reminderLines is the Reminders section: incomplete reminders due today or overdue, oldest first.
-func (m Model) reminderLines() []string {
+func (m Model) reminderLines(inner int) []string {
 	if !m.deps.PIM.RemindersEnabled() {
 		return nil
 	}
@@ -142,16 +124,23 @@ func (m Model) reminderLines() []string {
 			out = append(out, dimStyle.Render(fmt.Sprintf("+%d more", len(rs)-maxReminders)))
 			break
 		}
-		line := "☐ " + r.Title
+		line, when := "☐ "+r.Title, ""
 		switch {
 		case r.Overdue(now):
-			late := warnStyle.Render("overdue")
+			plain, styled := "overdue", warnStyle
 			if d := daysLate(r, now); d > 0 {
-				late = warnStyle.Render(fmt.Sprintf("overdue %dd", d))
+				plain = fmt.Sprintf("overdue %dd", d)
 			}
-			line += "  " + late
+			when = styled.Render(plain)
+			if lipgloss.Width(line)+2+len(plain) > inner { // would wrap mid-label: put it on its own line
+				out = append(out, line, "  "+when)
+				continue
+			}
 		case r.HasTime:
-			line += "  " + dimStyle.Render(r.Due.Format("15:04"))
+			when = dimStyle.Render(r.Due.Format("15:04"))
+		}
+		if when != "" {
+			line += "  " + when
 		}
 		out = append(out, line)
 	}
@@ -176,7 +165,7 @@ func (m Model) sourceProblem(name string, err error) []string {
 	case err == nil:
 		return nil
 	case errors.Is(err, pim.ErrNotesFolderMissing):
-		return []string{warnStyle.Render("No Notes folder named \"kiwi\"."), "Press c to create it. Notes in it", "show here; enter opens one", "in the Notes app."}
+		return []string{warnStyle.Render("No Notes folder named \"kiwi\"."), "Press c to create it (Tab to this box first when you are not on the home screen). Notes in it show here; enter opens one in the Notes app."}
 	case errors.Is(err, pim.ErrRemindersDenied):
 		return []string{warnStyle.Render("Reminders: access needed."),
 			"Allow your terminal in", "System Settings > Privacy &", "Security > Reminders, or", "run kiwi doctor in a terminal."}
@@ -194,30 +183,13 @@ func (m Model) sourceProblem(name string, err error) []string {
 	return []string{warnStyle.Render(name + ": " + msg), dimStyle.Render("run kiwi doctor for details")}
 }
 
-// screen renders the current screen, unpainted.
-func (m Model) renderScreen() string {
-	switch m.screen {
-	case ScreenAgent:
-		return m.agentView()
-	case ScreenSession:
-		return m.sessionView()
-	case ScreenCreate:
-		return m.createView()
-	}
-	left := []string{titleStyle.Render("Agents")}
-	left = append(left, m.agentLines()...)
-	left = append(left, "", "[+ New agent]")
-	leftW := m.width * 55 / 100
-	l := boxStyle.Width(leftW - 4).Render(strings.Join(left, "\n"))
-	rightLines, _, _ := m.rightPane()
-	r := boxStyle.Width(m.width - leftW - 4).Render(strings.Join(rightLines, "\n"))
-	hint := dimStyle.Render("enter open · tab agents/notes · n new agent · d delete · q quit")
-	out := lipgloss.JoinHorizontal(lipgloss.Top, l, r) + "\n" + hint
+// homeLines is the home screen's centre column: every agent with its status, and a button to add one.
+func (m Model) homeLines(inner int) []string {
+	lines := []string{titleStyle.Render("Agents")}
+	lines = append(lines, m.agentLines(inner)...)
+	lines = append(lines, "", "[+ New agent]")
 	if m.notice != "" {
-		out += "\n" + warnStyle.Render(m.notice)
+		lines = append(lines, "", warnStyle.Render(m.notice))
 	}
-	if m.confirmQuit {
-		out += "\n" + warnStyle.Render(fmt.Sprintf("%s still running. Quit and stop them? (y/n)", plural(m.mgr().Total(), "running session")))
-	}
-	return out
+	return lines
 }
